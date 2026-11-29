@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { Trash2 } from 'lucide-react';
 import { clamp } from '../constants/editor';
@@ -73,7 +73,22 @@ export function ImageTransformOverlay({
   onCommitTransform,
   onDelete,
 }: ImageTransformOverlayProps) {
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const gestureRef = useRef<ActiveGesture | null>(null);
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+
+    const preventTouchScroll = (e: TouchEvent) => {
+      if (e.touches.length === 1) {
+        e.preventDefault();
+      }
+    };
+
+    el.addEventListener('touchmove', preventTouchScroll, { passive: false });
+    return () => el.removeEventListener('touchmove', preventTouchScroll);
+  }, []);
 
   const leftPx = item.x * sheetWidth;
   const topPx = item.y * sheetHeight;
@@ -196,6 +211,7 @@ export function ImageTransformOverlay({
 
   return (
     <div
+      ref={boxRef}
       style={{
         left: leftPx,
         top: topPx,

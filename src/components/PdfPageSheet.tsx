@@ -1,12 +1,7 @@
-import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import type { RenderTask } from 'pdfjs-dist';
-import {
-  BASE_CANVAS_WIDTH,
-  DRAG_THRESHOLD_PX,
-  MIN_POINT_DIST_SQ,
-  clamp,
-} from '../constants/editor';
+import { BASE_CANVAS_WIDTH, MIN_POINT_DIST_SQ, clamp } from '../constants/editor';
 import type {
   AnnotationItem,
   DocumentSession,
@@ -25,12 +20,12 @@ import {
   drawSelectionOverlay,
   getScaledFontPx,
   hitTestImageAnnotation,
-  hitTestTextAnnotation,
 } from '../utils/canvasRenderer';
 import { renderDemoWorksheet } from '../utils/demoWorksheet';
 import { preloadAnnotationImages } from '../utils/imageCache';
 import { FloatingTextEditor } from './FloatingTextEditor';
 import { ImageTransformOverlay } from './ImageTransformOverlay';
+import { TextTransformOverlay } from './TextTransformOverlay';
 
 interface PdfPageSheetProps {
   session: DocumentSession;
@@ -67,16 +62,6 @@ interface PdfPageSheetProps {
   onConfirmTextEditor: (text: string, canvasWidth: number, canvasHeight: number) => void;
   onDeleteTextEditor: () => void;
   onCancelTextEditor: () => void;
-}
-
-interface ActiveTextDrag {
-  id: string;
-  startClientX: number;
-  startClientY: number;
-  origX: number;
-  origY: number;
-  moved: boolean;
-  snapshotBeforeDrag: AnnotationItem[];
 }
 
 interface ActivePanState {
@@ -139,7 +124,6 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
   const activePointerIdRef = useRef<number | null>(null);
   const activeStrokeRef = useRef<StrokeAnnotation | null>(null);
-  const activeTextDragRef = useRef<ActiveTextDrag | null>(null);
   const activePanRef = useRef<ActivePanState | null>(null);
 
   const [isPanning, setIsPanning] = useState(false);
@@ -150,11 +134,16 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   const pixelWidth = Math.round(cssWidth * dpr);
   const pixelHeight = Math.round(cssHeight * dpr);
 
+  const textAnnotations = useMemo(
+    () => annotations.filter((item): item is TextAnnotation => item.type === 'text'),
+    [annotations],
+  );
+
+  const showTextOverlays = tool === 'pointer' || tool === 'text';
+
   const selectedText =
-    selectedTextId !== null
-      ? (annotations.find(
-          (item): item is TextAnnotation => item.type === 'text' && item.id === selectedTextId,
-        ) ?? null)
+    selectedTextId !== null && !showTextOverlays
+      ? (textAnnotations.find((item) => item.id === selectedTextId) ?? null)
       : null;
 
   const selectedImage =
@@ -259,7 +248,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     drawCommittedInkAndText(ctx, annotations, pixelWidth, pixelHeight);
   }, [annotations, pixelWidth, pixelHeight]);
 
-  // Layer 4: Live active stroke, text selection frame, and pending text anchor
+  // Layer 4: Live active stroke and pending text anchor
   useEffect(() => {
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
@@ -274,7 +263,8 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
     drawSelectionOverlay(ctx, pixelWidth, pixelHeight, {
       selectedText,
-      pendingAnchor: pendingText && pendingText.editId === null ? { x: pendingText.x, y: pendingText.y } : null,
+      pendingAnchor:
+        pendingText && pendingText.editId === null ? { x: pendingText.x, y: pendingText.y } : null,
       activeStroke: activeStrokeRef.current?.type === 'highlighter' ? activeStrokeRef.current : null,
     });
   }, [pixelWidth, pixelHeight, selectedText, pendingText]);
@@ -311,36 +301,9 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
     const pos = getNormalizedPoint(liveCanvas, e.clientX, e.clientY);
 
-    // Allow selecting, dragging, or editing existing text annotations in Pointer or Text mode
-    if (tool === 'pointer' || tool === 'text') {
-      const hitCtx = committedCanvas.getContext('2d');
-      const hitText = hitCtx
-        ? hitTestTextAnnotation(hitCtx, annotations, pos.x, pos.y, pixelWidth, pixelHeight)
-        : null;
-
-      if (hitText) {
-        e.preventDefault();
-        onCancelTextEditor();
-        onActivatePage(pageNum);
-        onSelectText(pageNum, hitText);
-
-        activeTextDragRef.current = {
-          id: hitText.id,
-          startClientX: e.clientX,
-          startClientY: e.clientY,
-          origX: hitText.x,
-          origY: hitText.y,
-          moved: false,
-          snapshotBeforeDrag: annotations.slice(),
-        };
-        activePointerIdRef.current = e.pointerId;
-        liveCanvas.setPointerCapture(e.pointerId);
-        return;
-      }
-
-      if (selectedTextId !== null) {
-        onSelectText(pageNum, null);
-      }
+    // Tapping empty space deselects any active text selection
+    if (selectedTextId !== null) {
+      onSelectText(pageNum, null);
     }
 
     // In Pointer mode, tapping an image selects it so user can immediately drag or resize it
@@ -440,27 +403,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     const liveCanvas = liveCanvasRef.current;
     if (!liveCanvas) return;
 
-    // 1. Text dragging
-    const drag = activeTextDragRef.current;
-    if (drag) {
-      e.preventDefault();
-      const dxPx = e.clientX - drag.startClientX;
-      const dyPx = e.clientY - drag.startClientY;
-
-      if (!drag.moved && Math.hypot(dxPx, dyPx) > DRAG_THRESHOLD_PX) {
-        drag.moved = true;
-      }
-
-      if (drag.moved) {
-        const rect = liveCanvas.getBoundingClientRect();
-        const nextX = clamp(drag.origX + dxPx / rect.width, 0.01, 0.96);
-        const nextY = clamp(drag.origY + dyPx / rect.height, 0.01, 0.96);
-        onMoveTextPreview(pageNum, drag.id, nextX, nextY);
-      }
-      return;
-    }
-
-    // 2. Desktop mouse drag-to-pan
+    // 1. Desktop mouse drag-to-pan
     const pan = activePanRef.current;
     if (pan && scrollContainerRef.current) {
       e.preventDefault();
@@ -469,7 +412,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
       return;
     }
 
-    // 3. Active freehand stroke
+    // 2. Active freehand stroke
     const stroke = activeStrokeRef.current;
     if (!stroke) return;
 
@@ -503,37 +446,14 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     if (e.pointerId !== activePointerIdRef.current) return;
     activePointerIdRef.current = null;
 
-    // 1. Complete text tap or drag
-    const drag = activeTextDragRef.current;
-    if (drag) {
-      activeTextDragRef.current = null;
-      if (!drag.moved) {
-        const textItem = annotations.find(
-          (item): item is TextAnnotation => item.type === 'text' && item.id === drag.id,
-        );
-        if (textItem) {
-          onOpenTextEditor({
-            pageNum,
-            x: textItem.x,
-            y: textItem.y,
-            editId: textItem.id,
-            initialText: textItem.text,
-          });
-        }
-      } else {
-        onCommitTextMove(pageNum, drag.snapshotBeforeDrag);
-      }
-      return;
-    }
-
-    // 2. Complete mouse pan
+    // 1. Complete mouse pan
     if (activePanRef.current) {
       activePanRef.current = null;
       setIsPanning(false);
       return;
     }
 
-    // 3. Commit freehand stroke
+    // 2. Commit freehand stroke
     const stroke = activeStrokeRef.current;
     if (stroke) {
       activeStrokeRef.current = null;
@@ -602,6 +522,35 @@ export const PdfPageSheet = memo(function PdfPageSheet({
           className={`absolute inset-0 w-full h-full ${touchActionClass} ${cursorClass}`}
         />
       </div>
+
+      {/* Interactive touch-locked drag & tap overlays for text annotations */}
+      {showTextOverlays &&
+        textAnnotations.map((textItem) => (
+          <TextTransformOverlay
+            key={textItem.id}
+            item={textItem}
+            isSelected={selectedTextId === textItem.id}
+            sheetWidth={cssWidth}
+            sheetHeight={cssHeight}
+            pageAnnotations={annotations}
+            onSelect={() => {
+              onCancelTextEditor();
+              onActivatePage(pageNum);
+              onSelectText(pageNum, textItem);
+            }}
+            onMovePreview={(x, y) => onMoveTextPreview(pageNum, textItem.id, x, y)}
+            onCommitMove={(snapshot) => onCommitTextMove(pageNum, snapshot)}
+            onTapToEdit={() =>
+              onOpenTextEditor({
+                pageNum,
+                x: textItem.x,
+                y: textItem.y,
+                editId: textItem.id,
+                initialText: textItem.text,
+              })
+            }
+          />
+        ))}
 
       {/* Selected image drag & corner resize handles (only active in pointer mode) */}
       {selectedImage && tool === 'pointer' && (

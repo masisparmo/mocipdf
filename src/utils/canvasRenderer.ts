@@ -60,6 +60,32 @@ export function getTextBoundingBox(
   };
 }
 
+let sharedMeasureCtx: CanvasRenderingContext2D | null = null;
+
+export function getTextBoundingBoxCss(
+  item: TextAnnotation,
+  sheetWidth: number,
+  sheetHeight: number,
+): TextBoundingBox {
+  if (!sharedMeasureCtx && typeof document !== 'undefined') {
+    sharedMeasureCtx = document.createElement('canvas').getContext('2d');
+  }
+
+  if (sharedMeasureCtx) {
+    return getTextBoundingBox(sharedMeasureCtx, item, sheetWidth, sheetHeight);
+  }
+
+  const scaleFactor = sheetWidth / BASE_CANVAS_WIDTH;
+  const px = getScaledFontPx(item.size, sheetWidth);
+  const pad = 8 * scaleFactor;
+  return {
+    x: item.x * sheetWidth - pad,
+    y: item.y * sheetHeight - pad * 0.5,
+    w: Math.max(24 * scaleFactor, item.text.length * px * 0.62) + pad * 2,
+    h: px * 1.25 + pad,
+  };
+}
+
 export function hitTestTextAnnotation(
   ctx: CanvasRenderingContext2D,
   items: readonly AnnotationItem[],
