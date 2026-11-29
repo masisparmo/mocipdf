@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MociPDF — Editor &amp; Coret PDF Gratis untuk Mouse &amp; Tablet</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <style>
+    :root {
+      --primary: #0f766e;
+      --primary-dark: #115e59;
+      --accent: #d97706;
+      --canvas-bg: #e9eff5;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--canvas-bg);
+      color: #1e293b;
+      overflow: hidden;
+    }
+    .stage-scroll {
+      overflow: auto;
+      -webkit-overflow-scrolling: touch;
+      touch-action: pan-x pan-y;
+      background:
+        radial-gradient(circle at 1px 1px, #cbd5e1 1px, transparent 0) 0 0 / 22px 22px,
+        #eef2f6;
+    }
+    .stage-inner {
+      min-width: 100%;
+      width: max-content;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+      padding: 16px;
+      transform-origin: center top;
+    }
+    .sheet-wrapper {
+      position: relative;
+      flex-shrink: 0;
+      background: #ffffff;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.13), 0 2px 6px rgba(15, 23, 42, 0.08);
+      border-radius: 6px;
+      overflow: hidden;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .page-badge {
+      position: absolute;
+      top: 8px;
+      right: 10px;
+      z-index: 5;
+      background: rgba(15, 23, 42, 0.65);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 9999px;
+      pointer-events: none;
+    }
+    .pdf-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .draw-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      cursor: crosshair;
+    }
+    /* Pointer / Hand mode: allow completely native touch scrolling on mobile & tablet! */
+    body.mode-pointer .draw-canvas {
+      touch-action: pan-x pan-y;
+      cursor: grab;
+    }
+    body.mode-pointer .draw-canvas.panning {
+      cursor: grabbing;
+    }
+    body.mode-text .draw-canvas { cursor: text; }
+    body.mode-eraser .draw-canvas { cursor: cell; }
+    body.stylus-only .draw-canvas { touch-action: pan-x pan-y; }
+
+    /* Active tool button contrast locked across mobile/tablet/desktop */
+    .tool-btn {
+      color: #334155;
+      background-color: transparent;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .tool-btn:not(.active):hover {
+      background-color: #f1f5f9;
+      color: #0f172a;
+    }
+    .tool-btn.active,
+    .tool-btn.active:hover,
+    .tool-btn.active:focus,
+    .tool-btn.active:active {
+      background-color: #0f766e !important;
+      color: #ffffff !important;
+      box-shadow: 0 2px 6px rgba(15, 118, 110, 0.32);
+    }
+    .tool-btn.active svg {
+      stroke: #ffffff !important;
+      color: #ffffff !important;
+    }
+
+    .swatch-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 9999px;
+      border: 2px solid #ffffff;
+      box-shadow: 0 0 0 1.5px #cbd5e1;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+      flex-shrink: 0;
+    }
+    .swatch-btn:hover { transform: scale(1.12); }
+    .swatch-btn.active {
+      transform: scale(1.16);
+      box-shadow: 0 0 0 2.5px #0f766e;
+    }
+    .drop-active {
+      outline: 3px dashed #0f766e;
+      outline-offset: -10px;
+      background-color: rgba(240, 253, 250, 0.92);
+    }
+    #floatingTextEditor {
+      position: absolute;
+      z-index: 30;
+      display: none;
+    }
+    #printOnlyArea {
+      display: none;
+    }
+    @media print {
+      @page { size: A4 portrait; margin: 0; }
+      html, body {
+        height: auto !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+      }
+      header, .app-toolbar, main, footer, #clearModal, #toast {
+        display: none !important;
+      }
+      #printOnlyArea {
+        display: block !important;
+        width: 100%;
+        text-align: center;
+      }
+      #printSheetImg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+    }
+  </style>
+</head>
+<body class="flex flex-col h-screen w-screen mode-pointer">
+
+  <!-- TOP HEADER -->
+  <header class="bg-white border-b border-slate-200 px-3 py-2 flex items-center justify-between gap-2 shrink-0 z-20">
+    <div class="flex items-center gap-2.5 min-w-0">
+      <div class="w-9 h-9 rounded-xl bg-teal-700 flex items-center justify-center shrink-0 shadow-sm" aria-hidden="true">
+        <svg viewBox="0 0 36 36" class="w-7 h-7" fill="none">
+          <path d="M8 14L10 6L16 10.5C17.3 10.2 18.7 10.2 20 10.5L26 6L28 14C29.5 16 30 18.5 30 21C30 26.8 24.8 30.5 18 30.5C11.2 30.5 6 26.8 6 21C6 18.5 6.5 16 8 14Z" fill="#FFF7ED" stroke="#1E293B" stroke-width="1.8" stroke-linejoin="round"/>
+          <circle cx="13.5" cy="19.5" r="2" fill="#1E293B"/>
+          <circle cx="22.5" cy="19.5" r="2" fill="#1E293B"/>
+          <path d="M16.2 22.8C17.2 23.8 18.8 23.8 19.8 22.8" stroke="#1E293B" stroke-width="1.7" stroke-linecap="round"/>
+          <circle cx="10.5" cy="22.2" r="1.6" fill="#FDA4AF"/>
+          <circle cx="25.5" cy="22.2" r="1.6" fill="#FDA4AF"/>
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-base sm:text-lg font-extrabold tracking-tight text-slate-900 leading-none">Moci<span class="text-teal-700">PDF</span></h1>
+          <span class="hidden sm:inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">Gratis &amp; Offline</span>
+        </div>
+        <p id="fileNameLabel" class="text-xs text-slate-500 truncate max-w-[130px] sm:max-w-[260px]">Lembar Latihan Contoh Moci (Siap Coret)</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+      <input type="file" id="pdfFileInput" accept="application/pdf" class="hidden" />
+      <button id="openPdfBtn" type="button" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold shadow-sm cursor-pointer">
+        <i data-lucide="folder-open" class="w-4 h-4"></i>
+        <span>Buka PDF</span>
+      </button>
+      <button id="printBtn" type="button" title="Cetak halaman aktif beserta coretan" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer">
+        <i data-lucide="printer" class="w-4 h-4"></i>
+        <span class="hidden md:inline">Print</span>
+      </button>
+      <button id="exportPngBtn" type="button" title="Simpan halaman aktif sebagai gambar PNG" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-semibold cursor-pointer">
+        <i data-lucide="image-down" class="w-4 h-4"></i>
+        <span class="hidden md:inline">PNG</span>
+      </button>
+      <button id="exportPdfBtn" type="button" title="Unduh semua halaman hasil coretan sebagai PDF" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs sm:text-sm font-semibold shadow-sm cursor-pointer">
+        <i data-lucide="download" class="w-4 h-4"></i>
+        <span class="hidden sm:inline">Simpan PDF</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- DRAWING TOOLBAR -->
+  <div class="app-toolbar bg-slate-50 border-b border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 z-10">
+    <!-- Left: Tools (Default = Pointer / Mode Tangan) -->
+    <div class="flex items-center gap-1.5 flex-wrap">
+      <div class="inline-flex items-center bg-white border border-slate-200 rounded-lg p-0.5 gap-0.5">
+        <button id="toolPointer" type="button" data-tool="pointer" title="Mode Tangan / Pointer — Gulir halaman menerus tanpa mencoret (V)" class="tool-btn active inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer">
+          <i data-lucide="hand" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Pointer</span>
+        </button>
+        <button id="toolPen" type="button" data-tool="pen" title="Pena / Pensil (P)" class="tool-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer">
+          <i data-lucide="pencil" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Pena</span>
+        </button>
+        <button id="toolHighlighter" type="button" data-tool="highlighter" title="Stabilo / Penanda (H)" class="tool-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer">
+          <i data-lucide="highlighter" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Stabilo</span>
+        </button>
+        <button id="toolText" type="button" data-tool="text" title="Tambah Teks (T)" class="tool-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer">
+          <i data-lucide="type" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Teks</span>
+        </button>
+        <button id="toolEraser" type="button" data-tool="eraser" title="Penghapus Coretan (E)" class="tool-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-semibold cursor-pointer">
+          <i data-lucide="eraser" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Hapus</span>
+        </button>
+      </div>
+
+      <!-- Stylus Palm Rejection Toggle -->
+      <button id="stylusModeBtn" type="button" title="Aktifkan agar hanya Stylus/Pen yang menggambar (jari tetap untuk gulir halaman di tablet)" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+        <i data-lucide="pen-tool" class="w-3.5 h-3.5 text-teal-700"></i>
+        <span id="stylusModeLabel">Semua Sentuhan</span>
+      </button>
+    </div>
+
+    <!-- Center: Colors & Size -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <div id="colorPalette" class="flex items-center gap-1.5">
+        <button type="button" class="swatch-btn active" data-color="#1e293b" style="background:#1e293b" aria-label="Hitam"></button>
+        <button type="button" class="swatch-btn" data-color="#dc2626" style="background:#dc2626" aria-label="Merah"></button>
+        <button type="button" class="swatch-btn" data-color="#2563eb" style="background:#2563eb" aria-label="Biru"></button>
+        <button type="button" class="swatch-btn" data-color="#16a34a" style="background:#16a34a" aria-label="Hijau"></button>
+        <button type="button" class="swatch-btn" data-color="#ea580c" style="background:#ea580c" aria-label="Oranye"></button>
+        <button type="button" class="swatch-btn" data-color="#9333ea" style="background:#9333ea" aria-label="Ungu"></button>
+        <button type="button" class="swatch-btn" data-color="#facc15" style="background:#facc15" aria-label="Kuning"></button>
+        <label title="Pilih warna bebas" class="inline-flex items-center justify-center w-6 h-6 rounded-full border border-slate-300 bg-white cursor-pointer overflow-hidden">
+          <input type="color" id="customColorInput" value="#0f766e" class="w-8 h-8 cursor-pointer border-0 p-0 bg-transparent" />
+        </label>
+      </div>
+
+      <div class="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1">
+        <span class="text-[11px] font-semibold text-slate-500">Ukuran</span>
+        <input id="sizeSlider" type="range" min="2" max="28" value="4" class="w-16 sm:w-20 accent-teal-700 cursor-pointer" />
+        <span id="sizeValue" class="text-xs font-bold text-slate-800 w-6 text-right">4</span>
+      </div>
+    </div>
+
+    <!-- Right: Undo / Redo / Clear -->
+    <div class="flex items-center gap-1">
+      <button id="undoBtn" type="button" title="Urungkan (Ctrl+Z)" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 disabled:opacity-40 cursor-pointer" disabled>
+        <i data-lucide="undo-2" class="w-4 h-4"></i>
+      </button>
+      <button id="redoBtn" type="button" title="Ulangi (Ctrl+Y)" class="p-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 disabled:opacity-40 cursor-pointer" disabled>
+        <i data-lucide="redo-2" class="w-4 h-4"></i>
+      </button>
+      <button id="clearPageBtn" type="button" title="Bersihkan semua coretan di halaman aktif" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-700 text-xs font-semibold cursor-pointer">
+        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+        <span class="hidden sm:inline">Bersihkan</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN CONTINUOUS MULTI-PAGE WORKSPACE -->
+  <main id="dropZone" class="stage-scroll flex-1 relative">
+    <div id="pagesStack" class="stage-inner">
+      <!-- Dynamic pages inserted here -->
+    </div>
+
+    <!-- In-page Floating Text Input (re-parented into active sheet) -->
+    <div id="floatingTextEditor" class="bg-white border-2 border-teal-600 rounded-lg shadow-lg p-1.5 flex items-center gap-1">
+      <input id="floatingTextInput" type="text" placeholder="Ketik jawaban..." class="text-sm font-semibold text-slate-900 px-2 py-1 outline-none w-36 sm:w-48" />
+      <button id="confirmTextBtn" type="button" class="px-2.5 py-1 rounded bg-teal-700 text-white text-xs font-bold hover:bg-teal-800 cursor-pointer">OK</button>
+      <button id="deleteTextBtn" type="button" class="hidden px-2 py-1 rounded bg-rose-100 text-rose-700 text-xs font-bold hover:bg-rose-200 cursor-pointer">Hapus</button>
+      <button id="cancelTextBtn" type="button" class="px-2 py-1 rounded bg-slate-100 text-slate-600 text-xs font-bold hover:bg-slate-200 cursor-pointer">Batal</button>
+    </div>
+  </main>
+
+  <!-- BOTTOM BAR: PAGE NAV & ZOOM -->
+  <footer class="bg-white border-t border-slate-200 px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 z-20">
+    <div class="flex items-center gap-1.5">
+      <button id="prevPageBtn" type="button" class="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 disabled:opacity-40 cursor-pointer" disabled>
+        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+      </button>
+      <div class="flex items-center gap-1 text-xs font-semibold text-slate-700">
+        <span>Hal.</span>
+        <input id="pageInput" type="number" min="1" value="1" class="w-12 text-center border border-slate-300 rounded-md py-1 text-xs font-bold text-slate-900" />
+        <span>/ <span id="pageCountLabel">1</span></span>
+      </div>
+      <button id="nextPageBtn" type="button" class="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 disabled:opacity-40 cursor-pointer" disabled>
+        <i data-lucide="chevron-right" class="w-4 h-4"></i>
+      </button>
+    </div>
+
+    <div class="hidden md:flex items-center gap-1.5 text-xs text-slate-500">
+      <span>Gulir menerus dengan Mode Tangan &bull; Cubit 2 jari untuk zoom &bull; Pilih Pena untuk mencoret.</span>
+      <span class="font-semibold text-teal-700">MociPDF &bull; ISPARMO</span>
+    </div>
+
+    <div class="flex items-center gap-1">
+      <button id="zoomOutBtn" type="button" title="Perkecil" class="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer">
+        <i data-lucide="zoom-out" class="w-4 h-4"></i>
+      </button>
+      <span id="zoomLabel" class="text-xs font-bold text-slate-700 w-11 text-center">100%</span>
+      <button id="zoomInBtn" type="button" title="Perbesar" class="p-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 cursor-pointer">
+        <i data-lucide="zoom-in" class="w-4 h-4"></i>
+      </button>
+      <button id="zoomFitBtn" type="button" title="Sesuaikan lebar layar" class="px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer">
+        Pas
+      </button>
+    </div>
+  </footer>
+
+  <!-- PRINT-ONLY CONTAINER -->
+  <div id="printOnlyArea">
+    <img id="printSheetImg" alt="Halaman Cetak MociPDF" />
+  </div>
+
+  <!-- IN-PAGE CONFIRM CLEAR MODAL -->
+  <div id="clearModal" class="fixed inset-0 bg-slate-900/50 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl shadow-xl max-w-sm w-full p-5">
+      <h2 class="text-base font-bold text-slate-900 mb-1.5">Bersihkan Coretan Halaman Ini?</h2>
+      <p class="text-sm text-slate-600 mb-4">Semua coretan dan teks pada halaman <strong id="clearModalPageNum">1</strong> akan dihapus. Isi asli PDF tidak akan berubah.</p>
+      <div class="flex justify-end gap-2">
+        <button id="cancelClearBtn" type="button" class="px-3.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold cursor-pointer">Batal</button>
+        <button id="confirmClearBtn" type="button" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold cursor-pointer">Ya, Bersihkan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION -->
+  <div id="toast" class="fixed bottom-16 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs sm:text-sm font-semibold px-4 py-2.5 rounded-xl shadow-lg opacity-0 pointer-events-none transition-opacity duration-200 z-50"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      if (window.pdfjsLib) {
+        pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      }
+
+      // --- STATE ---
+      const state = {
+        mode: 'demo', // 'demo' | 'pdf'
+        pdfDoc: null,
+        pdfBytes: null,
+        fileName: 'Lembar_Latihan_Moci.pdf',
+        currentPage: 1,
+        totalPages: 1,
+        zoom: 1.0,
+        pageDims: {},      // { pageNum: { w, h } } unscaled dimensions
+        pageViews: {},     // { pageNum: { wrapper, pdfCanvas, drawCanvas, renderedZoom } }
+        tool: 'pointer',   // DEFAULT: Mode Tangan / Pointer!
+        color: '#1e293b',
+        size: 4,
+        stylusOnly: false,
+        isDrawing: false,
+        drawingPage: 1,
+        activePointerId: null,
+        currentStroke: null,
+        // Desktop mouse-drag panning in Pointer mode
+        isPanning: false,
+        panStartX: 0,
+        panStartY: 0,
+        panScrollLeft: 0,
+        panScrollTop: 0,
+        // 2-finger pinch-to-zoom state
+        isPinching: false,
+        pinchStartDist: 0,
+        pinchStartZoom: 1.0,
+        pinchPreviewScale: 1.0,
+        pinchMidX: 0,
+        pinchMidY: 0,
+        pinchContentX: 0,
+        pinchContentY: 0,
+        // Per-page stroke arrays & redo stacks (normalized 0..1)
+        pageStrokes: { 1: [] },
+        pageRedo: { 1: [] },
+        pendingText: null, // { pageNum, x, y, editIndex }
+        selectedText: null, // { pageNum, index }
+        draggingText: null, // { pageNum, index, startClientX, startClientY, origX, origY, moved }
+      };
+
+      // --- DOM ---
+      const pagesStack = document.getElementById('pagesStack');
+      const dropZone = document.getElementById('dropZone');
+      const pdfFileInput = document.getElementById('pdfFileInput');
+      const fileNameLabel = document.getElementById('fileNameLabel');
+      const pageInput = document.getElementById('pageInput');
+      const pageCountLabel = document.getElementById('pageCountLabel');
+      const prevPageBtn = document.getElementById('prevPageBtn');
+      const nextPageBtn = document.getElementById('nextPageBtn');
+      const zoomLabel = document.getElementById('zoomLabel');
+      const sizeSlider = document.getElementById('sizeSlider');
+      const sizeValue = document.getElementById('sizeValue');
+      const undoBtn = document.getElementById('undoBtn');
+      const redoBtn = document.getElementById('redoBtn');
+      const stylusModeBtn = document.getElementById('stylusModeBtn');
+      const stylusModeLabel = document.getElementById('stylusModeLabel');
+      const floatingTextEditor = document.getElementById('floatingTextEditor');
+      const floatingTextInput = document.getElementById('floatingTextInput');
+      const deleteTextBtn = document.getElementById('deleteTextBtn');
+      const clearModal = document.getElementById('clearModal');
+      const clearModalPageNum = document.getElementById('clearModalPageNum');
+      const printSheetImg = document.getElementById('printSheetImg');
+      const toastEl = document.getElementById('toast');
+
+      let pageObserver = null;
+      let renderSeq = 0;
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.remove('opacity-0');
+        toastEl.classList.add('opacity-100');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('opacity-100');
+          toastEl.classList.add('opacity-0');
+        }, 2600);
+      }
+
+      // --- DEMO WORKSHEET RENDERER ---
+      function renderDemoWorksheet(ctx, w, h) {
+        const s = w / 794;
+        ctx.save();
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = '#0f766e';
+        ctx.lineWidth = 3 * s;
+        roundRect(ctx, 28 * s, 28 * s, w - 56 * s, h - 56 * s, 18 * s);
+        ctx.stroke();
+
+        ctx.fillStyle = '#0f766e';
+        ctx.font = `800 ${14 * s}px Inter, sans-serif`;
+        ctx.fillText('SERI BELAJAR BERSAMA MOCI  •  LEMBAR LATIHAN CONTOH', 56 * s, 72 * s);
+
+        ctx.fillStyle = '#1e293b';
+        ctx.font = `800 ${28 * s}px Inter, sans-serif`;
+        ctx.fillText('Ayo Coba Coret-Coret di Sini!', 56 * s, 112 * s);
+
+        ctx.strokeStyle = '#0f766e';
+        ctx.lineWidth = 2.5 * s;
+        ctx.beginPath();
+        ctx.moveTo(56 * s, 128 * s);
+        ctx.lineTo(w - 56 * s, 128 * s);
+        ctx.stroke();
+
+        ctx.fillStyle = '#334155';
+        ctx.font = `600 ${16 * s}px Inter, sans-serif`;
+        ctx.fillText('Nama:', 56 * s, 168 * s);
+        ctx.strokeStyle = '#94a3b8';
+        ctx.lineWidth = 1.5 * s;
+        ctx.beginPath();
+        ctx.moveTo(120 * s, 172 * s);
+        ctx.lineTo(440 * s, 172 * s);
+        ctx.stroke();
+        ctx.fillText('Kelas:', 470 * s, 168 * s);
+        ctx.beginPath();
+        ctx.moveTo(530 * s, 172 * s);
+        ctx.lineTo(w - 56 * s, 172 * s);
+        ctx.stroke();
+
+        // Activity 1
+        ctx.fillStyle = '#0f766e';
+        ctx.beginPath();
+        ctx.arc(72 * s, 224 * s, 16 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${16 * s}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('1', 72 * s, 230 * s);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = '#0f766e';
+        ctx.font = `700 ${20 * s}px Inter, sans-serif`;
+        ctx.fillText('Hitung apel di dalam Bingkai 10, lalu tulis angkanya!', 100 * s, 231 * s);
+
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.5 * s;
+        roundRect(ctx, 56 * s, 252 * s, w - 112 * s, 195 * s, 14 * s);
+        ctx.stroke();
+
+        const gx = 84 * s, gy = 278 * s, cw = 68 * s, ch = 68 * s;
+        ctx.strokeStyle = '#0f766e';
+        ctx.lineWidth = 2 * s;
+        for (let r = 0; r < 2; r++) {
+          for (let c = 0; c < 5; c++) {
+            ctx.strokeRect(gx + c * cw, gy + r * ch, cw, ch);
+            const idx = r * 5 + c;
+            if (idx < 7) {
+              const cx = gx + c * cw + cw / 2;
+              const cy = gy + r * ch + ch / 2 + 3 * s;
+              ctx.fillStyle = '#ef4444';
+              ctx.beginPath();
+              ctx.arc(cx, cy, 19 * s, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.strokeStyle = '#15803d';
+              ctx.lineWidth = 3 * s;
+              ctx.beginPath();
+              ctx.moveTo(cx, cy - 18 * s);
+              ctx.lineTo(cx + 5 * s, cy - 26 * s);
+              ctx.stroke();
+              ctx.strokeStyle = '#0f766e';
+              ctx.lineWidth = 2 * s;
+            }
+          }
+        }
+        ctx.fillStyle = '#1e293b';
+        ctx.font = `700 ${18 * s}px Inter, sans-serif`;
+        ctx.fillText('Jumlah Apel:', 490 * s, 326 * s);
+        ctx.strokeStyle = '#d97706';
+        ctx.lineWidth = 2.5 * s;
+        roundRect(ctx, 490 * s, 344 * s, 110 * s, 72 * s, 12 * s);
+        ctx.stroke();
+
+        // Activity 2
+        ctx.fillStyle = '#0f766e';
+        ctx.beginPath();
+        ctx.arc(72 * s, 504 * s, 16 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${16 * s}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('2', 72 * s, 510 * s);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = '#0f766e';
+        ctx.font = `700 ${20 * s}px Inter, sans-serif`;
+        ctx.fillText('Tarik garis dari huruf besar ke huruf kecilnya!', 100 * s, 511 * s);
+
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1.5 * s;
+        roundRect(ctx, 56 * s, 532 * s, w - 112 * s, 250 * s, 14 * s);
+        ctx.stroke();
+
+        const uppers = ['A', 'B', 'D', 'M'];
+        const lowers = ['d', 'a', 'm', 'b'];
+        for (let i = 0; i < 4; i++) {
+          const cx = (155 + i * 160) * s;
+          ctx.strokeStyle = '#0f766e';
+          ctx.lineWidth = 2.2 * s;
+          roundRect(ctx, cx - 34 * s, 558 * s, 68 * s, 58 * s, 12 * s);
+          ctx.stroke();
+          ctx.fillStyle = '#0f766e';
+          ctx.font = `800 ${28 * s}px Inter, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(uppers[i], cx, 597 * s);
+          ctx.beginPath();
+          ctx.arc(cx, 632 * s, 6 * s, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.arc(cx, 690 * s, 6 * s, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = 2 * s;
+          roundRect(ctx, cx - 34 * s, 706 * s, 68 * s, 58 * s, 12 * s);
+          ctx.stroke();
+          ctx.fillStyle = '#1e293b';
+          ctx.font = `800 ${28 * s}px Inter, sans-serif`;
+          ctx.fillText(lowers[i], cx, 745 * s);
+        }
+        ctx.textAlign = 'left';
+
+        // Activity 3
+        ctx.fillStyle = '#0f766e';
+        ctx.beginPath();
+        ctx.arc(72 * s, 836 * s, 16 * s, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = `800 ${16 * s}px Inter, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.fillText('3', 72 * s, 842 * s);
+        ctx.textAlign = 'left';
+
+        ctx.fillStyle = '#0f766e';
+        ctx.font = `700 ${20 * s}px Inter, sans-serif`;
+        ctx.fillText('Pilih alat Pena / Stabilo di atas untuk mulai mencoret!', 100 * s, 843 * s);
+
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.setLineDash([8 * s, 6 * s]);
+        ctx.lineWidth = 2 * s;
+        roundRect(ctx, 56 * s, 864 * s, w - 112 * s, 178 * s, 14 * s);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#64748b';
+        ctx.font = `500 ${12 * s}px Inter, sans-serif`;
+        ctx.fillText('MociPDF  |  Klik "Buka PDF" untuk membuka file PDF Anda dan gulir menerus antarhalaman', 56 * s, h - 44 * s);
+        ctx.restore();
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+        ctx.closePath();
+      }
+
+      // --- BUILD CONTINUOUS MULTI-PAGE DOM STACK ---
+      function buildPagesStack() {
+        closeTextEditor();
+        if (pageObserver) {
+          pageObserver.disconnect();
+          pageObserver = null;
+        }
+        pagesStack.innerHTML = '';
+        state.pageViews = {};
+        renderSeq++;
+
+        for (let p = 1; p <= state.totalPages; p++) {
+          const dim = state.pageDims[p] || { w: 794, h: 1123 };
+          const cssW = Math.round(dim.w * state.zoom);
+          const cssH = Math.round(dim.h * state.zoom);
+
+          const wrapper = document.createElement('div');
+          wrapper.className = 'sheet-wrapper';
+          wrapper.dataset.page = String(p);
+          wrapper.style.width = cssW + 'px';
+          wrapper.style.height = cssH + 'px';
+
+          if (state.totalPages > 1) {
+            const badge = document.createElement('div');
+            badge.className = 'page-badge';
+            badge.textContent = `${p} / ${state.totalPages}`;
+            wrapper.appendChild(badge);
+          }
+
+          const pdfCanvas = document.createElement('canvas');
+          pdfCanvas.className = 'pdf-canvas';
+          wrapper.appendChild(pdfCanvas);
+
+          const drawCanvas = document.createElement('canvas');
+          drawCanvas.className = 'draw-canvas';
+          drawCanvas.dataset.page = String(p);
+          wrapper.appendChild(drawCanvas);
+
+          attachDrawEvents(drawCanvas, p);
+
+          pagesStack.appendChild(wrapper);
+          state.pageViews[p] = {
+            wrapper,
+            pdfCanvas,
+            drawCanvas,
+            renderedZoom: 0,
+            rendering: false,
+          };
+        }
+
+        setupLazyObserver();
+        updateNavUI();
+      }
+
+      function setupLazyObserver() {
+        const currentSeq = renderSeq;
+        if ('IntersectionObserver' in window) {
+          pageObserver = new IntersectionObserver(
+            (entries) => {
+              if (currentSeq !== renderSeq) return;
+              for (const entry of entries) {
+                if (entry.isIntersecting) {
+                  const pNum = parseInt(entry.target.dataset.page, 10);
+                  renderSinglePage(pNum, currentSeq);
+                  if (pNum + 1 <= state.totalPages) renderSinglePage(pNum + 1, currentSeq);
+                  if (pNum - 1 >= 1) renderSinglePage(pNum - 1, currentSeq);
+                }
+              }
+            },
+            { root: dropZone, rootMargin: '400px 0px 400px 0px', threshold: 0.01 }
+          );
+          for (let p = 1; p <= state.totalPages; p++) {
+            pageObserver.observe(state.pageViews[p].wrapper);
+          }
+        } else {
+          for (let p = 1; p <= state.totalPages; p++) {
+            renderSinglePage(p, currentSeq);
+          }
+        }
+        // Immediately render current page + next page
+        renderSinglePage(state.currentPage, currentSeq);
+        if (state.currentPage + 1 <= state.totalPages) {
+          renderSinglePage(state.currentPage + 1, currentSeq);
+        }
+      }
+
+      async function renderSinglePage(pNum, seq) {
+        const view = state.pageViews[pNum];
+        if (!view || view.rendering || view.renderedZoom === state.zoom) return;
+        view.rendering = true;
+
+        try {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dim = state.pageDims[pNum] || { w: 794, h: 1123 };
+          const cssW = Math.round(dim.w * state.zoom);
+          const cssH = Math.round(dim.h * state.zoom);
+
+          view.wrapper.style.width = cssW + 'px';
+          view.wrapper.style.height = cssH + 'px';
+
+          view.pdfCanvas.width = Math.round(cssW * dpr);
+          view.pdfCanvas.height = Math.round(cssH * dpr);
+          view.drawCanvas.width = Math.round(cssW * dpr);
+          view.drawCanvas.height = Math.round(cssH * dpr);
+
+          const pCtx = view.pdfCanvas.getContext('2d');
+          if (state.mode === 'pdf' && state.pdfDoc) {
+            const page = await state.pdfDoc.getPage(pNum);
+            if (seq !== renderSeq) return;
+            const vp = page.getViewport({ scale: state.zoom * dpr });
+            await page.render({ canvasContext: pCtx, viewport: vp }).promise;
+          } else {
+            renderDemoWorksheet(pCtx, view.pdfCanvas.width, view.pdfCanvas.height);
+          }
+
+          if (seq !== renderSeq) return;
+          view.renderedZoom = state.zoom;
+          redrawPageAnnotations(pNum);
+        } catch (err) {
+          console.error('Render page error', pNum, err);
+        } finally {
+          view.rendering = false;
+        }
+      }
+
+      function getTextBoxPx(ctx, item, w, h) {
+        const scaleFactor = w / 794;
+        const px = Math.max(14, (item.size * 3.5 + 8)) * scaleFactor;
+        ctx.save();
+        ctx.font = `700 ${px}px Inter, sans-serif`;
+        const tw = Math.max(24 * scaleFactor, ctx.measureText(item.text).width);
+        ctx.restore();
+        const pad = 8 * scaleFactor;
+        return {
+          x: item.x * w - pad,
+          y: item.y * h - pad * 0.5,
+          w: tw + pad * 2,
+          h: px * 1.25 + pad,
+        };
+      }
+
+      function hitTestText(pNum, normX, normY) {
+        const view = state.pageViews[pNum];
+        if (!view) return -1;
+        const dCanvas = view.drawCanvas;
+        const dCtx = dCanvas.getContext('2d');
+        const w = dCanvas.width;
+        const h = dCanvas.height;
+        const px = normX * w;
+        const py = normY * h;
+        const strokes = state.pageStrokes[pNum] || [];
+        for (let i = strokes.length - 1; i >= 0; i--) {
+          const it = strokes[i];
+          if (it.type !== 'text') continue;
+          const box = getTextBoxPx(dCtx, it, w, h);
+          if (px >= box.x && px <= box.x + box.w && py >= box.y && py <= box.y + box.h) {
+            return i;
+          }
+        }
+        return -1;
+      }
+
+      function redrawPageAnnotations(pNum, hideSelection) {
+        const view = state.pageViews[pNum];
+        if (!view) return;
+        const dCanvas = view.drawCanvas;
+        const dCtx = dCanvas.getContext('2d');
+        const w = dCanvas.width;
+        const h = dCanvas.height;
+        dCtx.clearRect(0, 0, w, h);
+
+        const strokes = state.pageStrokes[pNum] || [];
+        for (let i = 0; i < strokes.length; i++) {
+          const item = strokes[i];
+          drawSingleItem(dCtx, item, w, h);
+          if (!hideSelection && item.type === 'text' && state.selectedText && state.selectedText.pageNum === pNum && state.selectedText.index === i) {
+            const box = getTextBoxPx(dCtx, item, w, h);
+            dCtx.save();
+            dCtx.strokeStyle = '#0f766e';
+            dCtx.lineWidth = Math.max(2, (w / 794) * 2);
+            dCtx.setLineDash([6, 4]);
+            dCtx.strokeRect(box.x, box.y, box.w, box.h);
+            dCtx.restore();
+          }
+        }
+        if (state.currentStroke && state.drawingPage === pNum) {
+          drawSingleItem(dCtx, state.currentStroke, w, h);
+        }
+        if (!hideSelection && state.pendingText && state.pendingText.pageNum === pNum && state.pendingText.editIndex < 0) {
+          const ax = state.pendingText.x * w;
+          const ay = state.pendingText.y * h;
+          const r = Math.max(4, (w / 794) * 5);
+          dCtx.save();
+          dCtx.fillStyle = '#0f766e';
+          dCtx.beginPath();
+          dCtx.arc(ax, ay, r, 0, Math.PI * 2);
+          dCtx.fill();
+          dCtx.strokeStyle = '#ffffff';
+          dCtx.lineWidth = Math.max(1.5, (w / 794) * 2);
+          dCtx.stroke();
+          dCtx.restore();
+        }
+      }
+
+      function drawSingleItem(ctx, item, w, h) {
+        const scaleFactor = w / 794;
+        ctx.save();
+        if (item.type === 'text') {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = item.color;
+          const px = Math.max(14, (item.size * 3.5 + 8)) * scaleFactor;
+          ctx.font = `700 ${px}px Inter, sans-serif`;
+          ctx.textBaseline = 'top';
+          ctx.fillText(item.text, item.x * w, item.y * h);
+          ctx.restore();
+          return;
+        }
+
+        const pts = item.points;
+        if (!pts || pts.length === 0) { ctx.restore(); return; }
+
+        if (item.type === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+          ctx.lineWidth = item.size * 2.6 * scaleFactor;
+        } else if (item.type === 'highlighter') {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 0.36;
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = item.size * 2.8 * scaleFactor;
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = item.color;
+          ctx.lineWidth = item.size * scaleFactor;
+        }
+
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        if (pts.length === 1) {
+          ctx.beginPath();
+          ctx.arc(pts[0].x * w, pts[0].y * h, ctx.lineWidth / 2, 0, Math.PI * 2);
+          ctx.fillStyle = item.type === 'eraser' ? 'rgba(0,0,0,1)' : item.color;
+          ctx.fill();
+          ctx.restore();
+          return;
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x * w, pts[0].y * h);
+        for (let i = 1; i < pts.length - 1; i++) {
+          const xc = ((pts[i].x + pts[i + 1].x) / 2) * w;
+          const yc = ((pts[i].y + pts[i + 1].y) / 2) * h;
+          ctx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, xc, yc);
+        }
+        const last = pts[pts.length - 1];
+        ctx.lineTo(last.x * w, last.y * h);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // --- TRACK VISIBLE PAGE ON CONTINUOUS SCROLL ---
+      let scrollTrackRaf = null;
+      dropZone.addEventListener('scroll', () => {
+        if (scrollTrackRaf) return;
+        scrollTrackRaf = requestAnimationFrame(() => {
+          scrollTrackRaf = null;
+          const viewMid = dropZone.scrollTop + dropZone.clientHeight * 0.4;
+          let bestPage = state.currentPage;
+          let bestDist = Infinity;
+          for (let p = 1; p <= state.totalPages; p++) {
+            const v = state.pageViews[p];
+            if (!v) continue;
+            const el = v.wrapper;
+            const mid = el.offsetTop + el.offsetHeight / 2;
+            const d = Math.abs(mid - viewMid);
+            if (d < bestDist) {
+              bestDist = d;
+              bestPage = p;
+            }
+          }
+          if (bestPage !== state.currentPage) {
+            state.currentPage = bestPage;
+            updateNavUI();
+          }
+        });
+      }, { passive: true });
+
+      // --- 2-FINGER PINCH-TO-ZOOM ---
+      function touchDist(t1, t2) {
+        return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+      }
+
+      dropZone.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+          if (state.isDrawing) {
+            const dp = state.drawingPage;
+            state.isDrawing = false;
+            state.activePointerId = null;
+            state.currentStroke = null;
+            redrawPageAnnotations(dp);
+          }
+          const dzRect = dropZone.getBoundingClientRect();
+          const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2 - dzRect.left;
+          const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2 - dzRect.top;
+          state.pinchMidX = midX;
+          state.pinchMidY = midY;
+          state.pinchContentX = dropZone.scrollLeft + midX;
+          state.pinchContentY = dropZone.scrollTop + midY;
+
+          state.isPinching = true;
+          state.pinchStartDist = Math.max(10, touchDist(e.touches[0], e.touches[1]));
+          state.pinchStartZoom = state.zoom;
+          state.pinchPreviewScale = 1.0;
+          pagesStack.style.transformOrigin = `${state.pinchContentX}px ${state.pinchContentY}px`;
+        }
+      }, { passive: true });
+
+      dropZone.addEventListener('touchmove', (e) => {
+        if (state.isPinching && e.touches.length === 2) {
+          e.preventDefault();
+          const curDist = touchDist(e.touches[0], e.touches[1]);
+          const ratio = curDist / state.pinchStartDist;
+          const targetZoom = Math.min(3.0, Math.max(0.4, state.pinchStartZoom * ratio));
+          state.pinchPreviewScale = targetZoom / state.zoom;
+          pagesStack.style.transform = `scale(${state.pinchPreviewScale.toFixed(4)})`;
+          zoomLabel.textContent = Math.round(targetZoom * 100) + '%';
+        }
+      }, { passive: false });
+
+      dropZone.addEventListener('touchend', async (e) => {
+        if (state.isPinching && e.touches.length < 2) {
+          state.isPinching = false;
+          const oldZoom = state.zoom;
+          const finalZoom = Math.min(3.0, Math.max(0.4, Math.round(oldZoom * state.pinchPreviewScale * 100) / 100));
+          const anchor = {
+            viewX: state.pinchMidX,
+            viewY: state.pinchMidY,
+            contentX: state.pinchContentX,
+            contentY: state.pinchContentY,
+          };
+          pagesStack.style.transform = '';
+          pagesStack.style.transformOrigin = 'center top';
+          if (Math.abs(finalZoom - oldZoom) >= 0.02) {
+            await setZoom(finalZoom, anchor);
+          } else {
+            zoomLabel.textContent = Math.round(state.zoom * 100) + '%';
+          }
+        }
+      });
+
+      // --- PER-PAGE POINTER EVENTS ---
+      function getNormPos(canvasEl, e) {
+        const rect = canvasEl.getBoundingClientRect();
+        return {
+          x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
+          y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
+        };
+      }
+
+      function attachDrawEvents(dCanvas, pNum) {
+        dCanvas.addEventListener('pointerdown', (e) => {
+          if (state.isPinching) return;
+          if (e.button !== 0 && e.pointerType === 'mouse') return;
+
+          const pos = getNormPos(dCanvas, e);
+
+          // In Pointer or Text mode: check if user tapped/clicked an existing text item to drag or edit!
+          if (state.tool === 'pointer' || state.tool === 'text') {
+            const hitIdx = hitTestText(pNum, pos.x, pos.y);
+            if (hitIdx !== -1) {
+              e.preventDefault();
+              closeTextEditor();
+              const prevSel = state.selectedText;
+              state.currentPage = pNum;
+              state.selectedText = { pageNum: pNum, index: hitIdx };
+              if (prevSel && prevSel.pageNum !== pNum) redrawPageAnnotations(prevSel.pageNum);
+              const it = state.pageStrokes[pNum][hitIdx];
+              if (it && typeof it.size === 'number') {
+                state.size = it.size;
+                sizeSlider.value = String(it.size);
+                sizeValue.textContent = String(it.size);
+              }
+              state.draggingText = {
+                pageNum: pNum,
+                index: hitIdx,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                origX: it.x,
+                origY: it.y,
+                moved: false,
+              };
+              state.activePointerId = e.pointerId;
+              dCanvas.setPointerCapture(e.pointerId);
+              redrawPageAnnotations(pNum);
+              updateNavUI();
+              return;
+            } else if (state.selectedText) {
+              const oldP = state.selectedText.pageNum;
+              state.selectedText = null;
+              redrawPageAnnotations(oldP);
+            }
+          }
+
+          // Mode Tangan / Pointer on empty space: finger scrolls natively; mouse click-drag pans!
+          if (state.tool === 'pointer') {
+            if (e.pointerType === 'mouse' && e.button === 0) {
+              e.preventDefault();
+              state.isPanning = true;
+              state.activePointerId = e.pointerId;
+              state.panStartX = e.clientX;
+              state.panStartY = e.clientY;
+              state.panScrollLeft = dropZone.scrollLeft;
+              state.panScrollTop = dropZone.scrollTop;
+              dCanvas.classList.add('panning');
+              dCanvas.setPointerCapture(e.pointerId);
+            }
+            return;
+          }
+
+          if (state.stylusOnly && e.pointerType === 'touch') {
+            return; // Finger scrolls natively on tablet
+          }
+
+          state.currentPage = pNum;
+          updateNavUI();
+
+          if (state.tool === 'text') {
+            e.preventDefault();
+            openTextEditor(pNum, pos, -1);
+            return;
+          }
+
+          e.preventDefault();
+          dCanvas.setPointerCapture(e.pointerId);
+          state.isDrawing = true;
+          state.drawingPage = pNum;
+          state.activePointerId = e.pointerId;
+
+          let strokeSize = state.size;
+          if (e.pointerType === 'pen' && e.pressure > 0 && e.pressure < 1) {
+            strokeSize = Math.max(1.5, state.size * (0.65 + e.pressure * 0.7));
+          }
+
+          state.currentStroke = {
+            type: state.tool,
+            color: state.color,
+            size: strokeSize,
+            points: [pos],
+          };
+          redrawPageAnnotations(pNum);
+        });
+
+        dCanvas.addEventListener('pointermove', (e) => {
+          if (state.isPinching) return;
+
+          if (state.draggingText && e.pointerId === state.activePointerId && state.draggingText.pageNum === pNum) {
+            e.preventDefault();
+            const dt = state.draggingText;
+            const dxPx = e.clientX - dt.startClientX;
+            const dyPx = e.clientY - dt.startClientY;
+            if (!dt.moved && Math.hypot(dxPx, dyPx) > 4) {
+              dt.moved = true;
+            }
+            if (dt.moved) {
+              const rect = dCanvas.getBoundingClientRect();
+              const it = state.pageStrokes[pNum][dt.index];
+              if (it) {
+                it.x = Math.min(0.96, Math.max(0.01, dt.origX + dxPx / rect.width));
+                it.y = Math.min(0.96, Math.max(0.01, dt.origY + dyPx / rect.height));
+                redrawPageAnnotations(pNum);
+              }
+            }
+            return;
+          }
+
+          if (state.isPanning && e.pointerId === state.activePointerId) {
+            e.preventDefault();
+            dropZone.scrollLeft = state.panScrollLeft - (e.clientX - state.panStartX);
+            dropZone.scrollTop = state.panScrollTop - (e.clientY - state.panStartY);
+            return;
+          }
+
+          if (!state.isDrawing || e.pointerId !== state.activePointerId || state.drawingPage !== pNum || !state.currentStroke) return;
+          e.preventDefault();
+          const pos = getNormPos(dCanvas, e);
+          const pts = state.currentStroke.points;
+          const prev = pts[pts.length - 1];
+          const dx = pos.x - prev.x;
+          const dy = pos.y - prev.y;
+          if (dx * dx + dy * dy > 0.0000015) {
+            pts.push(pos);
+            redrawPageAnnotations(pNum);
+          }
+        });
+
+        function finishPointer(e) {
+          if (state.draggingText && (!e || e.pointerId === state.activePointerId) && state.draggingText.pageNum === pNum) {
+            const dt = state.draggingText;
+            state.draggingText = null;
+            state.activePointerId = null;
+            if (!dt.moved) {
+              // Tapped/clicked without dragging -> open editor to edit or delete text!
+              const it = state.pageStrokes[pNum][dt.index];
+              if (it) {
+                openTextEditor(pNum, { x: it.x, y: it.y }, dt.index);
+              }
+            } else {
+              showToast('Posisi teks dipindahkan.');
+            }
+            return;
+          }
+          if (state.isPanning && (!e || e.pointerId === state.activePointerId)) {
+            state.isPanning = false;
+            state.activePointerId = null;
+            dCanvas.classList.remove('panning');
+            return;
+          }
+          if (!state.isDrawing || (e && e.pointerId !== state.activePointerId) || state.drawingPage !== pNum) return;
+          state.isDrawing = false;
+          state.activePointerId = null;
+          if (state.currentStroke) {
+            if (!state.pageStrokes[pNum]) state.pageStrokes[pNum] = [];
+            state.pageStrokes[pNum].push(state.currentStroke);
+            state.pageRedo[pNum] = [];
+            state.currentStroke = null;
+            redrawPageAnnotations(pNum);
+            updateHistoryUI();
+          }
+        }
+
+        dCanvas.addEventListener('pointerup', finishPointer);
+        dCanvas.addEventListener('pointercancel', finishPointer);
+      }
+
+      // --- IN-PAGE FLOATING TEXT TOOL (ADD + EDIT + DELETE) ---
+      function openTextEditor(pNum, normPos, editIndex) {
+        const view = state.pageViews[pNum];
+        if (!view) return;
+        const isEdit = typeof editIndex === 'number' && editIndex >= 0;
+        state.pendingText = { pageNum: pNum, x: normPos.x, y: normPos.y, editIndex: isEdit ? editIndex : -1 };
+        view.wrapper.appendChild(floatingTextEditor);
+        const wCss = view.wrapper.clientWidth;
+        const hCss = view.wrapper.clientHeight;
+        const boxW = Math.min(280, wCss - 16);
+        const leftPx = Math.min(Math.max(8, wCss - boxW - 8), Math.max(8, normPos.x * wCss));
+        // Position input right below the exact click point (or above if near bottom edge)
+        let topPx = normPos.y * hCss + 10;
+        if (topPx + 48 > hCss) topPx = Math.max(8, normPos.y * hCss - 50);
+        floatingTextEditor.style.left = Math.round(leftPx) + 'px';
+        floatingTextEditor.style.top = Math.round(topPx) + 'px';
+        floatingTextEditor.style.display = 'flex';
+        if (isEdit && state.pageStrokes[pNum] && state.pageStrokes[pNum][editIndex]) {
+          floatingTextInput.value = state.pageStrokes[pNum][editIndex].text;
+          deleteTextBtn.classList.remove('hidden');
+        } else {
+          floatingTextInput.value = '';
+          deleteTextBtn.classList.add('hidden');
+        }
+        redrawPageAnnotations(pNum);
+        try {
+          floatingTextInput.focus({ preventScroll: true });
+        } catch (err) {
+          floatingTextInput.focus();
+        }
+        floatingTextInput.select();
+      }
+
+      function closeTextEditor() {
+        const prevP = state.pendingText ? state.pendingText.pageNum : null;
+        floatingTextEditor.style.display = 'none';
+        state.pendingText = null;
+        if (prevP) redrawPageAnnotations(prevP);
+      }
+
+      function commitText() {
+        const val = floatingTextInput.value.trim();
+        if (state.pendingText) {
+          const pNum = state.pendingText.pageNum;
+          const idx = state.pendingText.editIndex;
+          if (!state.pageStrokes[pNum]) state.pageStrokes[pNum] = [];
+          if (idx >= 0 && state.pageStrokes[pNum][idx]) {
+            if (val) {
+              state.pageStrokes[pNum][idx].text = val;
+              state.pageStrokes[pNum][idx].color = state.color;
+              state.pageStrokes[pNum][idx].size = state.size;
+              showToast('Teks diperbarui.');
+            } else {
+              state.pageStrokes[pNum].splice(idx, 1);
+              state.selectedText = null;
+              showToast('Teks dihapus.');
+            }
+          } else if (val) {
+            // Center text vertically right on the exact clicked point
+            const view = state.pageViews[pNum];
+            const canvasW = view ? view.drawCanvas.width : 794;
+            const canvasH = view ? view.drawCanvas.height : 1123;
+            const pxFont = Math.max(14, (state.size * 3.5 + 8)) * (canvasW / 794);
+            const centeredY = Math.max(0.005, state.pendingText.y - (pxFont * 0.55) / canvasH);
+            state.pageStrokes[pNum].push({
+              type: 'text',
+              text: val,
+              color: state.color,
+              size: state.size,
+              x: state.pendingText.x,
+              y: centeredY,
+            });
+            state.selectedText = { pageNum: pNum, index: state.pageStrokes[pNum].length - 1 };
+          }
+          state.pageRedo[pNum] = [];
+          state.pendingText = null;
+          floatingTextEditor.style.display = 'none';
+          redrawPageAnnotations(pNum);
+          updateHistoryUI();
+          return;
+        }
+        closeTextEditor();
+      }
+
+      deleteTextBtn.addEventListener('click', () => {
+        if (state.pendingText && state.pendingText.editIndex >= 0) {
+          const pNum = state.pendingText.pageNum;
+          state.pageStrokes[pNum].splice(state.pendingText.editIndex, 1);
+          state.selectedText = null;
+          state.pageRedo[pNum] = [];
+          redrawPageAnnotations(pNum);
+          updateHistoryUI();
+          showToast('Teks dihapus.');
+        }
+        closeTextEditor();
+      });
+
+      document.getElementById('confirmTextBtn').addEventListener('click', commitText);
+      document.getElementById('cancelTextBtn').addEventListener('click', closeTextEditor);
+      floatingTextInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') commitText();
+        if (e.key === 'Escape') closeTextEditor();
+      });
+
+      // --- LOAD PDF FILE ---
+      async function loadPdfFile(file) {
+        if (!file || file.type !== 'application/pdf') {
+          showToast('Pilih berkas berformat PDF (.pdf).');
+          return;
+        }
+        if (!window.pdfjsLib) {
+          showToast('Pustaka PDF sedang dimuat, coba sebentar lagi.');
+          return;
+        }
+        try {
+          showToast('Membuka PDF...');
+          const arrayBuf = await file.arrayBuffer();
+          const bytesCopy = new Uint8Array(arrayBuf.slice(0));
+          const loadingTask = pdfjsLib.getDocument({ data: arrayBuf });
+          const pdfDoc = await loadingTask.promise;
+
+          state.mode = 'pdf';
+          state.pdfDoc = pdfDoc;
+          state.pdfBytes = bytesCopy;
+          state.fileName = file.name;
+          state.currentPage = 1;
+          state.totalPages = pdfDoc.numPages;
+          state.pageStrokes = {};
+          state.pageRedo = {};
+          state.pageDims = {};
+
+          // Read page 1 size as default, then inspect all page sizes quickly
+          const p1 = await pdfDoc.getPage(1);
+          const vp1 = p1.getViewport({ scale: 1 });
+          for (let i = 1; i <= pdfDoc.numPages; i++) {
+            state.pageStrokes[i] = [];
+            state.pageRedo[i] = [];
+            state.pageDims[i] = { w: vp1.width, h: vp1.height };
+          }
+
+          fileNameLabel.textContent = file.name;
+          setTool('pointer'); // Default mode tangan saat buka PDF
+          await fitToWidth();
+          dropZone.scrollTop = 0;
+          showToast(`Berhasil membuka ${file.name} (${pdfDoc.numPages} halaman — gulir ke bawah untuk halaman berikutnya)`);
+        } catch (err) {
+          console.error(err);
+          showToast('Gagal membuka PDF. Pastikan file tidak terkunci password.');
+        }
+      }
+
+      document.getElementById('openPdfBtn').addEventListener('click', () => pdfFileInput.click());
+      pdfFileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files[0]) {
+          loadPdfFile(e.target.files[0]);
+          e.target.value = '';
+        }
+      });
+
+      dropZone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropZone.classList.add('drop-active');
+      });
+      dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drop-active'));
+      dropZone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropZone.classList.remove('drop-active');
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadPdfFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      // --- TOOLBAR CONTROLS ---
+      const toolBtns = document.querySelectorAll('[data-tool]');
+      function setTool(t) {
+        state.tool = t;
+        toolBtns.forEach((b) => {
+          b.classList.toggle('active', b.dataset.tool === t);
+        });
+        document.body.classList.remove('mode-pointer', 'mode-pen', 'mode-highlighter', 'mode-text', 'mode-eraser');
+        document.body.classList.add(`mode-${t}`);
+      }
+      toolBtns.forEach((btn) => btn.addEventListener('click', () => setTool(btn.dataset.tool)));
+
+      const swatches = document.querySelectorAll('.swatch-btn');
+      function setColor(hex) {
+        state.color = hex;
+        swatches.forEach((s) => s.classList.toggle('active', s.dataset.color.toLowerCase() === hex.toLowerCase()));
+        if (state.selectedText) {
+          const sel = state.selectedText;
+          const it = state.pageStrokes[sel.pageNum] && state.pageStrokes[sel.pageNum][sel.index];
+          if (it && it.type === 'text') {
+            it.color = hex;
+            redrawPageAnnotations(sel.pageNum);
+            return;
+          }
+        }
+        if (state.tool === 'eraser' || state.tool === 'pointer') setTool('pen');
+      }
+      swatches.forEach((s) => s.addEventListener('click', () => setColor(s.dataset.color)));
+      document.getElementById('customColorInput').addEventListener('input', (e) => setColor(e.target.value));
+
+      sizeSlider.addEventListener('input', (e) => {
+        state.size = parseInt(e.target.value, 10) || 4;
+        sizeValue.textContent = String(state.size);
+        if (state.selectedText) {
+          const sel = state.selectedText;
+          const it = state.pageStrokes[sel.pageNum] && state.pageStrokes[sel.pageNum][sel.index];
+          if (it && it.type === 'text') {
+            it.size = state.size;
+            redrawPageAnnotations(sel.pageNum);
+          }
+        }
+      });
+
+      stylusModeBtn.addEventListener('click', () => {
+        state.stylusOnly = !state.stylusOnly;
+        document.body.classList.toggle('stylus-only', state.stylusOnly);
+        if (state.stylusOnly) {
+          stylusModeLabel.textContent = 'Khusus Pen Tablet';
+          stylusModeBtn.classList.add('bg-teal-50', 'border-teal-600', 'text-teal-800');
+          showToast('Mode Pen Tablet aktif: hanya stylus/mouse yang mencoret, jari untuk gulir halaman.');
+        } else {
+          stylusModeLabel.textContent = 'Semua Sentuhan';
+          stylusModeBtn.classList.remove('bg-teal-50', 'border-teal-600', 'text-teal-800');
+          showToast('Mode Semua Sentuhan aktif: jari, stylus, dan mouse bisa mencoret saat alat aktif.');
+        }
+      });
+
+      // Undo / Redo / Clear (operates on current visible page)
+      function updateHistoryUI() {
+        const st = state.pageStrokes[state.currentPage] || [];
+        const rd = state.pageRedo[state.currentPage] || [];
+        undoBtn.disabled = st.length === 0;
+        redoBtn.disabled = rd.length === 0;
+      }
+
+      function doUndo() {
+        const p = state.currentPage;
+        const st = state.pageStrokes[p] || [];
+        if (st.length === 0) return;
+        const popped = st.pop();
+        if (!state.pageRedo[p]) state.pageRedo[p] = [];
+        state.pageRedo[p].push(popped);
+        redrawPageAnnotations(p);
+        updateHistoryUI();
+      }
+
+      function doRedo() {
+        const p = state.currentPage;
+        const rd = state.pageRedo[p] || [];
+        if (rd.length === 0) return;
+        const popped = rd.pop();
+        if (!state.pageStrokes[p]) state.pageStrokes[p] = [];
+        state.pageStrokes[p].push(popped);
+        redrawPageAnnotations(p);
+        updateHistoryUI();
+      }
+
+      undoBtn.addEventListener('click', doUndo);
+      redoBtn.addEventListener('click', doRedo);
+
+      document.getElementById('clearPageBtn').addEventListener('click', () => {
+        const st = state.pageStrokes[state.currentPage] || [];
+        if (st.length === 0) {
+          showToast(`Halaman ${state.currentPage} belum memiliki coretan.`);
+          return;
+        }
+        clearModalPageNum.textContent = String(state.currentPage);
+        clearModal.classList.remove('hidden');
+        clearModal.classList.add('flex');
+      });
+
+      document.getElementById('cancelClearBtn').addEventListener('click', () => {
+        clearModal.classList.add('hidden');
+        clearModal.classList.remove('flex');
+      });
+
+      document.getElementById('confirmClearBtn').addEventListener('click', () => {
+        const p = state.currentPage;
+        state.pageStrokes[p] = [];
+        state.pageRedo[p] = [];
+        redrawPageAnnotations(p);
+        updateHistoryUI();
+        clearModal.classList.add('hidden');
+        clearModal.classList.remove('flex');
+        showToast(`Coretan halaman ${p} dibersihkan.`);
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (document.activeElement === floatingTextInput || document.activeElement === pageInput) return;
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+          e.preventDefault();
+          if (e.shiftKey) doRedo(); else doUndo();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+          e.preventDefault();
+          doRedo();
+        } else if (e.key.toLowerCase() === 'v') setTool('pointer');
+        else if (e.key.toLowerCase() === 'p') setTool('pen');
+        else if (e.key.toLowerCase() === 'h') setTool('highlighter');
+        else if (e.key.toLowerCase() === 't') setTool('text');
+        else if (e.key.toLowerCase() === 'e') setTool('eraser');
+      });
+
+      // --- PAGE NAVIGATION & ZOOM ---
+      function updateNavUI() {
+        pageInput.value = String(state.currentPage);
+        pageInput.max = String(state.totalPages);
+        pageCountLabel.textContent = String(state.totalPages);
+        prevPageBtn.disabled = state.currentPage <= 1;
+        nextPageBtn.disabled = state.currentPage >= state.totalPages;
+        zoomLabel.textContent = Math.round(state.zoom * 100) + '%';
+        updateHistoryUI();
+      }
+
+      function scrollToPage(n) {
+        const target = Math.min(state.totalPages, Math.max(1, n));
+        state.currentPage = target;
+        const v = state.pageViews[target];
+        if (v && v.wrapper) {
+          v.wrapper.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        updateNavUI();
+      }
+
+      prevPageBtn.addEventListener('click', () => scrollToPage(state.currentPage - 1));
+      nextPageBtn.addEventListener('click', () => scrollToPage(state.currentPage + 1));
+      pageInput.addEventListener('change', () => {
+        const v = parseInt(pageInput.value, 10);
+        if (!isNaN(v)) scrollToPage(v);
+      });
+
+      async function setZoom(z, anchor) {
+        const oldZoom = state.zoom || 1.0;
+        const oldScrollW = Math.max(1, pagesStack.scrollWidth);
+        const oldScrollH = Math.max(1, pagesStack.scrollHeight);
+
+        const viewX = anchor ? anchor.viewX : dropZone.clientWidth / 2;
+        const viewY = anchor ? anchor.viewY : dropZone.clientHeight / 2;
+        const contentX = anchor ? anchor.contentX : (dropZone.scrollLeft + viewX);
+        const contentY = anchor ? anchor.contentY : (dropZone.scrollTop + viewY);
+
+        const fracX = contentX / oldScrollW;
+        const fracY = contentY / oldScrollH;
+
+        state.zoom = Math.min(3.0, Math.max(0.4, Math.round(z * 100) / 100));
+        buildPagesStack();
+
+        // Restore exact reading/pinch position on the newly sized stack
+        const newScrollW = pagesStack.scrollWidth;
+        const newScrollH = pagesStack.scrollHeight;
+        const targetLeft = Math.max(0, Math.round(fracX * newScrollW - viewX));
+        const targetTop = Math.max(0, Math.round(fracY * newScrollH - viewY));
+        dropZone.scrollLeft = targetLeft;
+        dropZone.scrollTop = targetTop;
+      }
+
+      async function fitToWidth() {
+        const availW = Math.max(280, dropZone.clientWidth - 36);
+        const dim = state.pageDims[state.currentPage] || { w: 794, h: 1123 };
+        const z = Math.min(1.25, Math.max(0.4, availW / dim.w));
+        await setZoom(z);
+      }
+
+      document.getElementById('zoomOutBtn').addEventListener('click', () => setZoom(state.zoom - 0.15));
+      document.getElementById('zoomInBtn').addEventListener('click', () => setZoom(state.zoom + 0.15));
+      document.getElementById('zoomFitBtn').addEventListener('click', fitToWidth);
+
+      // --- HELPER: MERGE CURRENT PAGE CANVAS ---
+      async function buildMergedPageDataUrl(pNum) {
+        if (!state.pageViews[pNum] || state.pageViews[pNum].renderedZoom !== state.zoom) {
+          await renderSinglePage(pNum, renderSeq);
+        }
+        const view = state.pageViews[pNum];
+        const out = document.createElement('canvas');
+        out.width = view.pdfCanvas.width;
+        out.height = view.pdfCanvas.height;
+        redrawPageAnnotations(pNum, true);
+        const octx = out.getContext('2d');
+        octx.drawImage(view.pdfCanvas, 0, 0);
+        octx.drawImage(view.drawCanvas, 0, 0);
+        redrawPageAnnotations(pNum, false);
+        return out.toDataURL('image/png');
+      }
+
+      // --- PRINT CURRENT PAGE ---
+      document.getElementById('printBtn').addEventListener('click', async () => {
+        const dataUrl = await buildMergedPageDataUrl(state.currentPage);
+        printSheetImg.onload = () => {
+          window.print();
+        };
+        printSheetImg.src = dataUrl;
+      });
+
+      // --- EXPORT PNG (CURRENT PAGE) ---
+      document.getElementById('exportPngBtn').addEventListener('click', async () => {
+        const dataUrl = await buildMergedPageDataUrl(state.currentPage);
+        const link = document.createElement('a');
+        const base = state.fileName.replace(/\.pdf$/i, '');
+        link.download = `MociPDF_${base}_Hal${state.currentPage}.png`;
+        link.href = dataUrl;
+        link.click();
+        showToast(`Halaman ${state.currentPage} disimpan sebagai PNG.`);
+      });
+
+      // --- EXPORT ANNOTATED PDF (ALL PAGES) ---
+      document.getElementById('exportPdfBtn').addEventListener('click', async () => {
+        if (!window.PDFLib) {
+          showToast('Pustaka ekspor PDF belum siap, gunakan tombol PNG.');
+          return;
+        }
+        try {
+          showToast('Menyimpan PDF hasil coretan...');
+          let pdfDocOut;
+
+          if (state.mode === 'pdf' && state.pdfBytes) {
+            pdfDocOut = await PDFLib.PDFDocument.load(state.pdfBytes);
+            const pages = pdfDocOut.getPages();
+
+            for (let pNum = 1; pNum <= pages.length; pNum++) {
+              const items = state.pageStrokes[pNum] || [];
+              if (items.length === 0) continue;
+
+              const pg = pages[pNum - 1];
+              const { width, height } = pg.getSize();
+              const off = document.createElement('canvas');
+              off.width = Math.round(width * 2);
+              off.height = Math.round(height * 2);
+              const octx = off.getContext('2d');
+              for (const it of items) {
+                drawSingleItem(octx, it, off.width, off.height);
+              }
+              const pngDataUrl = off.toDataURL('image/png');
+              const pngImg = await pdfDocOut.embedPng(pngDataUrl);
+              pg.drawImage(pngImg, { x: 0, y: 0, width, height });
+            }
+          } else {
+            pdfDocOut = await PDFLib.PDFDocument.create();
+            const pg = pdfDocOut.addPage([595.28, 841.89]);
+            const off = document.createElement('canvas');
+            off.width = 1588;
+            off.height = 2246;
+            const octx = off.getContext('2d');
+            renderDemoWorksheet(octx, off.width, off.height);
+            for (const it of (state.pageStrokes[1] || [])) {
+              drawSingleItem(octx, it, off.width, off.height);
+            }
+            const pngImg = await pdfDocOut.embedPng(off.toDataURL('image/png'));
+            pg.drawImage(pngImg, { x: 0, y: 0, width: 595.28, height: 841.89 });
+          }
+
+          const outBytes = await pdfDocOut.save();
+          const blob = new Blob([outBytes], { type: 'application/pdf' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          const cleanName = state.fileName.replace(/\.pdf$/i, '');
+          a.href = url;
+          a.download = `MociPDF_Hasil_${cleanName}.pdf`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+          showToast('PDF hasil coretan berhasil diunduh!');
+        } catch (err) {
+          console.error(err);
+          showToast('Gagal mengekspor PDF. Coba simpan sebagai PNG.');
+        }
+      });
+
+      // --- INIT ---
+      state.pageDims[1] = { w: 794, h: 1123 };
+      if (window.lucide) lucide.createIcons();
+      setTool('pointer');
+      fitToWidth();
+    })();
+  </script>
+</body>
+</html>
