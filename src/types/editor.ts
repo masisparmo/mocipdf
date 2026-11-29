@@ -27,7 +27,19 @@ export interface TextAnnotation {
   y: number;
 }
 
-export type AnnotationItem = StrokeAnnotation | TextAnnotation;
+export interface ImageAnnotation {
+  id: string;
+  type: 'image';
+  src: string;
+  naturalWidth: number;
+  naturalHeight: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type AnnotationItem = StrokeAnnotation | TextAnnotation | ImageAnnotation;
 
 export interface PageDimension {
   w: number;
@@ -45,9 +57,10 @@ export interface DocumentSession {
   pageDims: Record<number, PageDimension>;
 }
 
-export interface SelectedTextRef {
+export interface SelectedAnnotationRef {
   pageNum: number;
   id: string;
+  kind: 'text' | 'image';
 }
 
 export interface PendingTextState {

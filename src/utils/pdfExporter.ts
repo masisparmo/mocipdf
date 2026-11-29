@@ -1,7 +1,8 @@
 import { PDFDocument } from 'pdf-lib';
 import type { AnnotationItem, DocumentSession } from '../types/editor';
-import { drawCommittedAnnotations } from './canvasRenderer';
+import { drawAllAnnotationsComposite } from './canvasRenderer';
 import { renderDemoWorksheet } from './demoWorksheet';
+import { preloadAnnotationImages } from './imageCache';
 
 function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array> {
   return new Promise((resolve, reject) => {
@@ -26,7 +27,7 @@ function triggerBlobDownload(blob: Blob, fileName: string): void {
 }
 
 /**
- * Renders a single page (background + committed annotations without selection chrome)
+ * Renders a single page (background + pasted images + strokes/text without selection chrome)
  * onto a high-resolution offscreen canvas for printing or PNG export.
  */
 export async function renderMergedPageCanvas(
@@ -55,12 +56,13 @@ export async function renderMergedPageCanvas(
   }
 
   if (annotations.length > 0) {
+    await preloadAnnotationImages(annotations);
     const overlayCanvas = document.createElement('canvas');
     overlayCanvas.width = canvas.width;
     overlayCanvas.height = canvas.height;
     const overlayCtx = overlayCanvas.getContext('2d');
     if (overlayCtx) {
-      drawCommittedAnnotations(overlayCtx, annotations, overlayCanvas.width, overlayCanvas.height);
+      drawAllAnnotationsComposite(overlayCtx, annotations, overlayCanvas.width, overlayCanvas.height);
       ctx.drawImage(overlayCanvas, 0, 0);
     }
   }
@@ -94,6 +96,8 @@ export async function exportAnnotatedPdf(
       const items = annotationsByPage[pageNum];
       if (!items || items.length === 0) continue;
 
+      await preloadAnnotationImages(items);
+
       const page = pages[pageNum - 1];
       const { width, height } = page.getSize();
       const offscreen = document.createElement('canvas');
@@ -103,7 +107,7 @@ export async function exportAnnotatedPdf(
       const octx = offscreen.getContext('2d');
       if (!octx) continue;
 
-      drawCommittedAnnotations(octx, items, offscreen.width, offscreen.height);
+      drawAllAnnotationsComposite(octx, items, offscreen.width, offscreen.height);
       const pngBytes = await canvasToPngBytes(offscreen);
       const pngImage = await pdfDocOut.embedPng(pngBytes);
       page.drawImage(pngImage, { x: 0, y: 0, width, height });

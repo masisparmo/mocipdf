@@ -10,6 +10,7 @@ import {
 import type {
   AnnotationItem,
   DocumentSession,
+  ImageAnnotation,
   NormalizedPoint,
   PageDimension,
   PendingTextState,
@@ -18,14 +19,18 @@ import type {
   ToolType,
 } from '../types/editor';
 import {
-  drawCommittedAnnotations,
+  drawCommittedImages,
+  drawCommittedInkAndText,
   drawIncrementalStrokeSegment,
   drawSelectionOverlay,
   getScaledFontPx,
+  hitTestImageAnnotation,
   hitTestTextAnnotation,
 } from '../utils/canvasRenderer';
 import { renderDemoWorksheet } from '../utils/demoWorksheet';
+import { preloadAnnotationImages } from '../utils/imageCache';
 import { FloatingTextEditor } from './FloatingTextEditor';
+import { ImageTransformOverlay } from './ImageTransformOverlay';
 
 interface PdfPageSheetProps {
   session: DocumentSession;
@@ -39,6 +44,7 @@ interface PdfPageSheetProps {
   stylusOnly: boolean;
   annotations: readonly AnnotationItem[];
   selectedTextId: string | null;
+  selectedImageId: string | null;
   pendingText: PendingTextState | null;
   isPinchingRef: RefObject<boolean>;
   pinchCancelToken: number;
@@ -48,7 +54,15 @@ interface PdfPageSheetProps {
   onAddAnnotation: (pageNum: number, item: AnnotationItem) => void;
   onMoveTextPreview: (pageNum: number, id: string, x: number, y: number) => void;
   onCommitTextMove: (pageNum: number, snapshotBeforeDrag: AnnotationItem[]) => void;
+  onTransformImagePreview: (
+    pageNum: number,
+    id: string,
+    rect: { x: number; y: number; w: number; h: number },
+  ) => void;
+  onCommitImageTransform: (pageNum: number, snapshotBeforeTransform: AnnotationItem[]) => void;
+  onDeleteImage: (pageNum: number, id: string) => void;
   onSelectText: (pageNum: number, textItem: TextAnnotation | null) => void;
+  onSelectImage: (pageNum: number, imageItem: ImageAnnotation | null) => void;
   onOpenTextEditor: (pending: PendingTextState) => void;
   onConfirmTextEditor: (text: string, canvasWidth: number, canvasHeight: number) => void;
   onDeleteTextEditor: () => void;
@@ -98,6 +112,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   stylusOnly,
   annotations,
   selectedTextId,
+  selectedImageId,
   pendingText,
   isPinchingRef,
   pinchCancelToken,
@@ -107,13 +122,18 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   onAddAnnotation,
   onMoveTextPreview,
   onCommitTextMove,
+  onTransformImagePreview,
+  onCommitImageTransform,
+  onDeleteImage,
   onSelectText,
+  onSelectImage,
   onOpenTextEditor,
   onConfirmTextEditor,
   onDeleteTextEditor,
   onCancelTextEditor,
 }: PdfPageSheetProps) {
   const pdfCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imageCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -137,6 +157,13 @@ export const PdfPageSheet = memo(function PdfPageSheet({
         ) ?? null)
       : null;
 
+  const selectedImage =
+    selectedImageId !== null
+      ? (annotations.find(
+          (item): item is ImageAnnotation => item.type === 'image' && item.id === selectedImageId,
+        ) ?? null)
+      : null;
+
   const setWrapperRef = useCallback(
     (node: HTMLDivElement | null) => {
       registerSheetElement(pageNum, node);
@@ -144,7 +171,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     [pageNum, registerSheetElement],
   );
 
-  // Lazy high-DPI PDF / demo worksheet background rendering with RenderTask cancellation
+  // Layer 1: Lazy high-DPI PDF / demo worksheet background rendering with RenderTask cancellation
   useEffect(() => {
     if (!isVisible) return;
     const canvas = pdfCanvasRef.current;
@@ -187,7 +214,37 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     };
   }, [isVisible, session.id, session.mode, session.pdfDoc, pageNum, zoom, dpr, pixelWidth, pixelHeight]);
 
-  // Redraw committed annotations only when annotations array or canvas pixel size changes
+  // Layer 2: Dedicated pasted-image layer (kept below ink/eraser so erasing strokes never damages images)
+  useEffect(() => {
+    const canvas = imageCanvasRef.current;
+    if (!canvas) return;
+
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let cancelled = false;
+    drawCommittedImages(ctx, annotations, pixelWidth, pixelHeight);
+
+    const hasImages = annotations.some((item) => item.type === 'image');
+    if (hasImages) {
+      void preloadAnnotationImages(annotations).then(() => {
+        if (!cancelled) {
+          drawCommittedImages(ctx, annotations, pixelWidth, pixelHeight);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [annotations, pixelWidth, pixelHeight]);
+
+  // Layer 3: Committed strokes and text annotations
   useEffect(() => {
     const canvas = committedCanvasRef.current;
     if (!canvas) return;
@@ -199,10 +256,10 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    drawCommittedAnnotations(ctx, annotations, pixelWidth, pixelHeight);
+    drawCommittedInkAndText(ctx, annotations, pixelWidth, pixelHeight);
   }, [annotations, pixelWidth, pixelHeight]);
 
-  // Keep live overlay canvas sized and synced with selection box / pending text anchor
+  // Layer 4: Live active stroke, text selection frame, and pending text anchor
   useEffect(() => {
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
@@ -233,7 +290,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
 
     if (wasEraser && committedCanvasRef.current) {
       const ctx = committedCanvasRef.current.getContext('2d');
-      if (ctx) drawCommittedAnnotations(ctx, annotations, pixelWidth, pixelHeight);
+      if (ctx) drawCommittedInkAndText(ctx, annotations, pixelWidth, pixelHeight);
     }
 
     if (liveCanvasRef.current) {
@@ -286,8 +343,22 @@ export const PdfPageSheet = memo(function PdfPageSheet({
       }
     }
 
-    // Pointer mode on empty space: desktop mouse pans; touch/stylus uses native scroll
+    // In Pointer mode, tapping an image selects it so user can immediately drag or resize it
     if (tool === 'pointer') {
+      const hitImage = hitTestImageAnnotation(annotations, pos.x, pos.y);
+      if (hitImage) {
+        e.preventDefault();
+        onCancelTextEditor();
+        onActivatePage(pageNum);
+        onSelectImage(pageNum, hitImage);
+        return;
+      }
+
+      if (selectedImageId !== null) {
+        onSelectImage(pageNum, null);
+      }
+
+      // Pointer mode on empty space: desktop mouse pans; touch/stylus uses native scroll
       if (e.pointerType === 'mouse' && e.button === 0 && scrollContainerRef.current) {
         e.preventDefault();
         activePanRef.current = {
@@ -301,6 +372,11 @@ export const PdfPageSheet = memo(function PdfPageSheet({
         liveCanvas.setPointerCapture(e.pointerId);
       }
       return;
+    }
+
+    // Deselect image when starting to draw or place text
+    if (selectedImageId !== null) {
+      onSelectImage(pageNum, null);
     }
 
     // Palm rejection: ignore finger touches when stylus-only mode is enabled
@@ -462,11 +538,7 @@ export const PdfPageSheet = memo(function PdfPageSheet({
     if (stroke) {
       activeStrokeRef.current = null;
 
-      // Flush final endpoint segment so stroke ends cleanly before state commit
-      if (stroke.type === 'pen' && liveCanvasRef.current) {
-        const lCtx = liveCanvasRef.current.getContext('2d');
-        if (lCtx) drawSelectionOverlay(lCtx, pixelWidth, pixelHeight, { selectedText });
-      } else if (stroke.type === 'highlighter' && liveCanvasRef.current) {
+      if ((stroke.type === 'pen' || stroke.type === 'highlighter') && liveCanvasRef.current) {
         const lCtx = liveCanvasRef.current.getContext('2d');
         if (lCtx) drawSelectionOverlay(lCtx, pixelWidth, pixelHeight, { selectedText });
       }
@@ -496,32 +568,53 @@ export const PdfPageSheet = memo(function PdfPageSheet({
       ref={setWrapperRef}
       data-page={pageNum}
       style={{ width: cssWidth, height: cssHeight }}
-      className="relative shrink-0 bg-white rounded-md overflow-hidden select-none shadow-[0_10px_28px_rgba(15,23,42,0.13),0_2px_6px_rgba(15,23,42,0.08)]"
+      className="relative shrink-0 bg-white rounded-md select-none shadow-[0_10px_28px_rgba(15,23,42,0.13),0_2px_6px_rgba(15,23,42,0.08)]"
     >
-      {session.totalPages > 1 && (
-        <div className="pointer-events-none absolute top-2 right-2.5 z-10 rounded-full bg-slate-900/65 px-2 py-0.5 font-mono tabular-nums text-[11px] font-bold text-white">
-          {pageNum} / {session.totalPages}
-        </div>
+      <div className="relative w-full h-full rounded-md overflow-hidden">
+        {session.totalPages > 1 && (
+          <div className="pointer-events-none absolute top-2 right-2.5 z-10 rounded-full bg-slate-900/65 px-2 py-0.5 font-mono tabular-nums text-[11px] font-bold text-white">
+            {pageNum} / {session.totalPages}
+          </div>
+        )}
+
+        {/* Layer 1: Rendered PDF page or demo worksheet */}
+        <canvas ref={pdfCanvasRef} className="block w-full h-full" />
+
+        {/* Layer 2: Pasted images */}
+        <canvas
+          ref={imageCanvasRef}
+          className="pointer-events-none absolute inset-0 w-full h-full"
+        />
+
+        {/* Layer 3: Committed strokes and text */}
+        <canvas
+          ref={committedCanvasRef}
+          className="pointer-events-none absolute inset-0 w-full h-full"
+        />
+
+        {/* Layer 4: Live active stroke, selection frame, and pointer input */}
+        <canvas
+          ref={liveCanvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishPointerInteraction}
+          onPointerCancel={finishPointerInteraction}
+          className={`absolute inset-0 w-full h-full ${touchActionClass} ${cursorClass}`}
+        />
+      </div>
+
+      {/* Selected image drag & corner resize handles (only active in pointer mode) */}
+      {selectedImage && tool === 'pointer' && (
+        <ImageTransformOverlay
+          item={selectedImage}
+          sheetWidth={cssWidth}
+          sheetHeight={cssHeight}
+          pageAnnotations={annotations}
+          onTransformPreview={(rect) => onTransformImagePreview(pageNum, selectedImage.id, rect)}
+          onCommitTransform={(snapshot) => onCommitImageTransform(pageNum, snapshot)}
+          onDelete={() => onDeleteImage(pageNum, selectedImage.id)}
+        />
       )}
-
-      {/* Layer 1: Rendered PDF page or demo worksheet */}
-      <canvas ref={pdfCanvasRef} className="block w-full h-full" />
-
-      {/* Layer 2: Committed annotations */}
-      <canvas
-        ref={committedCanvasRef}
-        className="pointer-events-none absolute inset-0 w-full h-full"
-      />
-
-      {/* Layer 3: Live active stroke, selection frame, and pointer input */}
-      <canvas
-        ref={liveCanvasRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishPointerInteraction}
-        onPointerCancel={finishPointerInteraction}
-        className={`absolute inset-0 w-full h-full ${touchActionClass} ${cursorClass}`}
-      />
 
       {/* In-page floating text editor */}
       {pendingText && (
@@ -530,7 +623,6 @@ export const PdfPageSheet = memo(function PdfPageSheet({
           sheetWidth={cssWidth}
           sheetHeight={cssHeight}
           onConfirm={(text) => {
-            // Pass actual canvas pixel size so new text centers cleanly on click anchor
             const w = pixelWidth || BASE_CANVAS_WIDTH;
             const h = pixelHeight || Math.round(dimension.h);
             onConfirmTextEditor(text, w, h);

@@ -26,12 +26,14 @@ import { useToast } from './hooks/useToast';
 import type {
   AnnotationItem,
   DocumentSession,
+  ImageAnnotation,
   PendingTextState,
-  SelectedTextRef,
+  SelectedAnnotationRef,
   TextAnnotation,
   ToolType,
   ZoomAnchor,
 } from './types/editor';
+import { prepareImageForPage } from './utils/imageCache';
 import { exportAnnotatedPdf, exportPageAsPng, renderMergedPageCanvas } from './utils/pdfExporter';
 import { loadPdfDocumentFromFile } from './utils/pdfLoader';
 import { buildHighlighterCursor, buildPenCursor } from './utils/toolCursors';
@@ -56,10 +58,10 @@ function createInitialDemoSession(): DocumentSession {
   };
 }
 
-function createTextId(): string {
+function createAnnotationId(prefix: string): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto
     ? crypto.randomUUID()
-    : `txt-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 export default function App() {
@@ -72,7 +74,7 @@ export default function App() {
   const [size, setSize] = useState(DEFAULT_STROKE_SIZE);
   const [stylusOnly, setStylusOnly] = useState(false);
 
-  const [selectedText, setSelectedText] = useState<SelectedTextRef | null>(null);
+  const [selectedItem, setSelectedItem] = useState<SelectedAnnotationRef | null>(null);
   const [pendingText, setPendingText] = useState<PendingTextState | null>(null);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [aboutModalOpen, setAboutModalOpen] = useState(false);
@@ -277,7 +279,7 @@ export default function App() {
 
         annotations.resetAll();
         setPendingText(null);
-        setSelectedText(null);
+        setSelectedItem(null);
         setCurrentPage(1);
         setVisiblePages(new Set([1, 2]));
         setTool('pointer');
@@ -298,36 +300,128 @@ export default function App() {
     [session.id, annotations, fitToWidth, toast],
   );
 
+  // Insert an image onto the active page with automatic downscaling if the image is too large
+  const handleInsertImageFile = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith('image/')) {
+        toast.showToast('Pilih berkas gambar (PNG, JPG, WebP, atau GIF).');
+        return;
+      }
+
+      try {
+        const pageNum = currentPage;
+        const pageDim = session.pageDims[pageNum] ?? DEMO_PAGE_DIM;
+
+        // Place image near the visible vertical center of the active page
+        let preferredCenterY = 0.35;
+        const container = scrollContainerRef.current;
+        const sheetEl = sheetElementsRef.current.get(pageNum);
+        if (container && sheetEl && sheetEl.offsetHeight > 0) {
+          const viewportCenterY = container.scrollTop + container.clientHeight * 0.45;
+          const relativeY = (viewportCenterY - sheetEl.offsetTop) / sheetEl.offsetHeight;
+          preferredCenterY = clamp(relativeY, 0.16, 0.84);
+        }
+
+        const placement = await prepareImageForPage(file, pageDim, preferredCenterY);
+        const newId = createAnnotationId('img');
+
+        annotations.addAnnotation(pageNum, {
+          id: newId,
+          type: 'image',
+          src: placement.src,
+          naturalWidth: placement.naturalWidth,
+          naturalHeight: placement.naturalHeight,
+          x: placement.x,
+          y: placement.y,
+          w: placement.w,
+          h: placement.h,
+        });
+
+        setPendingText(null);
+        setTool('pointer');
+        setSelectedItem({ pageNum, id: newId, kind: 'image' });
+
+        toast.showToast(
+          placement.wasAutoScaledDown
+            ? 'Gambar ditambahkan & ukurannya diperkecil otomatis. Geser atau tarik sudut untuk menyesuaikan.'
+            : 'Gambar ditambahkan. Geser atau tarik sudut untuk mengubah ukurannya.',
+        );
+      } catch (err) {
+        console.error(err);
+        toast.showToast('Gagal menambahkan gambar. Pastikan file gambar valid.');
+      }
+    },
+    [currentPage, session.pageDims, annotations, toast],
+  );
+
+  // Support Ctrl+V / Cmd+V pasting screenshots or copied images directly onto the active PDF page
+  useEffect(() => {
+    const handlePaste = (e: ClipboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            e.preventDefault();
+            void handleInsertImageFile(file);
+            return;
+          }
+        }
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [handleInsertImageFile]);
+
   // Toolbar interactions
+  const handleSelectTool = useCallback((nextTool: ToolType) => {
+    setTool(nextTool);
+    if (nextTool !== 'pointer') {
+      setSelectedItem((prev) => (prev?.kind === 'image' ? null : prev));
+    }
+  }, []);
+
   const handleSelectColor = useCallback(
     (hex: string) => {
       setColor(hex);
-      if (selectedText) {
-        annotations.updateAnnotation(selectedText.pageNum, selectedText.id, (item) =>
+      if (selectedItem?.kind === 'text') {
+        annotations.updateAnnotation(selectedItem.pageNum, selectedItem.id, (item) =>
           item.type === 'text' ? { ...item, color: hex } : item,
         );
         return;
       }
       if (tool === 'eraser' || tool === 'pointer') {
         setTool('pen');
+        setSelectedItem(null);
       }
     },
-    [selectedText, annotations, tool],
+    [selectedItem, annotations, tool],
   );
 
   const handleChangeSize = useCallback(
     (nextSize: number) => {
       setSize(nextSize);
-      if (selectedText) {
+      if (selectedItem?.kind === 'text') {
         annotations.updateAnnotation(
-          selectedText.pageNum,
-          selectedText.id,
+          selectedItem.pageNum,
+          selectedItem.id,
           (item) => (item.type === 'text' ? { ...item, size: nextSize } : item),
           false,
         );
       }
     },
-    [selectedText, annotations],
+    [selectedItem, annotations],
   );
 
   const handleToggleStylusOnly = useCallback(() => {
@@ -345,12 +439,20 @@ export default function App() {
   // Text selection, movement & editing
   const handleSelectText = useCallback((pageNum: number, textItem: TextAnnotation | null) => {
     if (!textItem) {
-      setSelectedText(null);
+      setSelectedItem((prev) => (prev?.kind === 'text' ? null : prev));
       return;
     }
-    setSelectedText({ pageNum, id: textItem.id });
+    setSelectedItem({ pageNum, id: textItem.id, kind: 'text' });
     setSize(textItem.size);
     setColor(textItem.color);
+  }, []);
+
+  const handleSelectImage = useCallback((pageNum: number, imageItem: ImageAnnotation | null) => {
+    if (!imageItem) {
+      setSelectedItem((prev) => (prev?.kind === 'image' ? null : prev));
+      return;
+    }
+    setSelectedItem({ pageNum, id: imageItem.id, kind: 'image' });
   }, []);
 
   const handleMoveTextPreview = useCallback(
@@ -373,6 +475,34 @@ export default function App() {
     [annotations, toast],
   );
 
+  const handleTransformImagePreview = useCallback(
+    (pageNum: number, id: string, rect: { x: number; y: number; w: number; h: number }) => {
+      annotations.updateAnnotation(
+        pageNum,
+        id,
+        (item) => (item.type === 'image' ? { ...item, ...rect } : item),
+        false,
+      );
+    },
+    [annotations],
+  );
+
+  const handleCommitImageTransform = useCallback(
+    (pageNum: number, snapshotBeforeTransform: AnnotationItem[]) => {
+      annotations.commitPageSnapshot(pageNum, snapshotBeforeTransform);
+    },
+    [annotations],
+  );
+
+  const handleDeleteImage = useCallback(
+    (pageNum: number, id: string) => {
+      annotations.removeAnnotation(pageNum, id);
+      setSelectedItem((prev) => (prev?.id === id ? null : prev));
+      toast.showToast('Gambar dihapus.');
+    },
+    [annotations, toast],
+  );
+
   const handleConfirmTextEditor = useCallback(
     (rawText: string, canvasWidth: number, canvasHeight: number) => {
       if (!pendingText) return;
@@ -387,11 +517,11 @@ export default function App() {
           toast.showToast('Teks diperbarui.');
         } else {
           annotations.removeAnnotation(pageNum, editId);
-          setSelectedText(null);
+          setSelectedItem(null);
           toast.showToast('Teks dihapus.');
         }
       } else if (trimmed) {
-        const newId = createTextId();
+        const newId = createAnnotationId('txt');
         const centeredY = computeCenteredTextY(y, size, canvasWidth, canvasHeight);
         annotations.addAnnotation(pageNum, {
           id: newId,
@@ -402,7 +532,7 @@ export default function App() {
           x,
           y: centeredY,
         });
-        setSelectedText({ pageNum, id: newId });
+        setSelectedItem({ pageNum, id: newId, kind: 'text' });
       }
 
       setPendingText(null);
@@ -413,18 +543,18 @@ export default function App() {
   const handleDeleteTextEditor = useCallback(() => {
     if (pendingText?.editId) {
       annotations.removeAnnotation(pendingText.pageNum, pendingText.editId);
-      setSelectedText(null);
+      setSelectedItem(null);
       toast.showToast('Teks dihapus.');
     }
     setPendingText(null);
   }, [pendingText, annotations, toast]);
 
-  const handleDeleteSelectedText = useCallback(() => {
-    if (!selectedText) return;
-    annotations.removeAnnotation(selectedText.pageNum, selectedText.id);
-    setSelectedText(null);
-    toast.showToast('Teks dihapus.');
-  }, [selectedText, annotations, toast]);
+  const handleDeleteSelectedItem = useCallback(() => {
+    if (!selectedItem) return;
+    annotations.removeAnnotation(selectedItem.pageNum, selectedItem.id);
+    setSelectedItem(null);
+    toast.showToast(selectedItem.kind === 'image' ? 'Gambar dihapus.' : 'Teks dihapus.');
+  }, [selectedItem, annotations, toast]);
 
   // Page navigation
   const handleJumpToPage = useCallback(
@@ -448,12 +578,12 @@ export default function App() {
 
   const handleConfirmClear = useCallback(() => {
     annotations.clearPage(currentPage);
-    if (selectedText?.pageNum === currentPage) {
-      setSelectedText(null);
+    if (selectedItem?.pageNum === currentPage) {
+      setSelectedItem(null);
     }
     setClearModalOpen(false);
     toast.showToast(`Coretan halaman ${currentPage} dibersihkan.`);
-  }, [annotations, currentPage, selectedText, toast]);
+  }, [annotations, currentPage, selectedItem, toast]);
 
   // Print, PNG & PDF export
   const handlePrint = useCallback(async () => {
@@ -505,13 +635,13 @@ export default function App() {
   // Keyboard shortcuts
   useKeyboardShortcuts({
     disabled: clearModalOpen || aboutModalOpen,
-    onSelectTool: setTool,
+    onSelectTool: handleSelectTool,
     onUndo: () => annotations.undo(currentPage),
     onRedo: () => annotations.redo(currentPage),
-    onDeleteSelectedText: handleDeleteSelectedText,
+    onDeleteSelectedText: handleDeleteSelectedItem,
   });
 
-  // Drag-and-drop PDF upload
+  // Drag-and-drop PDF or Image upload
   const handleDragOver = (e: ReactDragEvent<HTMLElement>) => {
     e.preventDefault();
     if (!isDragOver) setIsDragOver(true);
@@ -527,7 +657,11 @@ export default function App() {
     e.preventDefault();
     setIsDragOver(false);
     const file = e.dataTransfer.files?.[0];
-    if (file) {
+    if (!file) return;
+
+    if (file.type.startsWith('image/')) {
+      void handleInsertImageFile(file);
+    } else {
       void handleSelectPdfFile(file);
     }
   };
@@ -550,7 +684,8 @@ export default function App() {
         stylusOnly={stylusOnly}
         canUndo={annotations.canUndo(currentPage)}
         canRedo={annotations.canRedo(currentPage)}
-        onSelectTool={setTool}
+        onSelectTool={handleSelectTool}
+        onInsertImageFile={handleInsertImageFile}
         onSelectColor={handleSelectColor}
         onChangeSize={handleChangeSize}
         onToggleStylusOnly={handleToggleStylusOnly}
@@ -583,7 +718,16 @@ export default function App() {
               size={size}
               stylusOnly={stylusOnly}
               annotations={annotations.getPageItems(pageNum)}
-              selectedTextId={selectedText?.pageNum === pageNum ? selectedText.id : null}
+              selectedTextId={
+                selectedItem?.pageNum === pageNum && selectedItem.kind === 'text'
+                  ? selectedItem.id
+                  : null
+              }
+              selectedImageId={
+                selectedItem?.pageNum === pageNum && selectedItem.kind === 'image'
+                  ? selectedItem.id
+                  : null
+              }
               pendingText={pendingText?.pageNum === pageNum ? pendingText : null}
               isPinchingRef={isPinchingRef}
               pinchCancelToken={pinchCancelToken}
@@ -593,7 +737,11 @@ export default function App() {
               onAddAnnotation={annotations.addAnnotation}
               onMoveTextPreview={handleMoveTextPreview}
               onCommitTextMove={handleCommitTextMove}
+              onTransformImagePreview={handleTransformImagePreview}
+              onCommitImageTransform={handleCommitImageTransform}
+              onDeleteImage={handleDeleteImage}
               onSelectText={handleSelectText}
+              onSelectImage={handleSelectImage}
               onOpenTextEditor={setPendingText}
               onConfirmTextEditor={handleConfirmTextEditor}
               onDeleteTextEditor={handleDeleteTextEditor}

@@ -1,11 +1,13 @@
 import { BASE_CANVAS_WIDTH } from '../constants/editor';
 import type {
   AnnotationItem,
+  ImageAnnotation,
   NormalizedPoint,
   StrokeAnnotation,
   TextAnnotation,
   TextBoundingBox,
 } from '../types/editor';
+import { getCachedImage } from './imageCache';
 
 const FONT_FAMILY = '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif';
 
@@ -80,6 +82,26 @@ export function hitTestTextAnnotation(
   return null;
 }
 
+export function hitTestImageAnnotation(
+  items: readonly AnnotationItem[],
+  normX: number,
+  normY: number,
+): ImageAnnotation | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.type !== 'image') continue;
+    if (
+      normX >= item.x &&
+      normX <= item.x + item.w &&
+      normY >= item.y &&
+      normY <= item.y + item.h
+    ) {
+      return item;
+    }
+  }
+  return null;
+}
+
 function applyStrokeStyle(
   ctx: CanvasRenderingContext2D,
   stroke: Pick<StrokeAnnotation, 'type' | 'color' | 'size'>,
@@ -118,6 +140,19 @@ export function drawAnnotationItem(
   h: number,
 ): void {
   ctx.save();
+
+  if (item.type === 'image') {
+    const img = getCachedImage(item.src);
+    if (img) {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, item.x * w, item.y * h, item.w * w, item.h * h);
+    }
+    ctx.restore();
+    return;
+  }
 
   if (item.type === 'text') {
     ctx.globalCompositeOperation = 'source-over';
@@ -249,7 +284,11 @@ export function drawSelectionOverlay(
   }
 }
 
-export function drawCommittedAnnotations(
+/**
+ * Draws only image annotations onto a dedicated layer so strokes and eraser never
+ * accidentally punch transparent holes through pasted photos.
+ */
+export function drawCommittedImages(
   ctx: CanvasRenderingContext2D,
   items: readonly AnnotationItem[],
   w: number,
@@ -257,6 +296,49 @@ export function drawCommittedAnnotations(
 ): void {
   ctx.clearRect(0, 0, w, h);
   for (const item of items) {
-    drawAnnotationItem(ctx, item, w, h);
+    if (item.type === 'image') {
+      drawAnnotationItem(ctx, item, w, h);
+    }
   }
+}
+
+/**
+ * Draws committed strokes and text annotations (everything except images).
+ */
+export function drawCommittedInkAndText(
+  ctx: CanvasRenderingContext2D,
+  items: readonly AnnotationItem[],
+  w: number,
+  h: number,
+): void {
+  ctx.clearRect(0, 0, w, h);
+  for (const item of items) {
+    if (item.type !== 'image') {
+      drawAnnotationItem(ctx, item, w, h);
+    }
+  }
+}
+
+/**
+ * Composites images underneath strokes/text onto a single export canvas cleanly.
+ */
+export function drawAllAnnotationsComposite(
+  ctx: CanvasRenderingContext2D,
+  items: readonly AnnotationItem[],
+  w: number,
+  h: number,
+): void {
+  drawCommittedImages(ctx, items, w, h);
+
+  const hasInkOrText = items.some((it) => it.type !== 'image');
+  if (!hasInkOrText) return;
+
+  const inkCanvas = document.createElement('canvas');
+  inkCanvas.width = w;
+  inkCanvas.height = h;
+  const inkCtx = inkCanvas.getContext('2d');
+  if (!inkCtx) return;
+
+  drawCommittedInkAndText(inkCtx, items, w, h);
+  ctx.drawImage(inkCanvas, 0, 0);
 }
