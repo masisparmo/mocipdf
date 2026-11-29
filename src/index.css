@@ -37,6 +37,15 @@
   background-color: rgba(240, 253, 250, 0.94);
 }
 
+/* Custom Pen & Stabilo drawing cursors */
+.cursor-tool-pen {
+  cursor: var(--cursor-pen, crosshair);
+}
+
+.cursor-tool-highlighter {
+  cursor: var(--cursor-highlighter, crosshair);
+}
+
 /* Print-only sheet container */
 #print-only-area {
   display: none;

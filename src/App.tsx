@@ -34,6 +34,7 @@ import type {
 } from './types/editor';
 import { exportAnnotatedPdf, exportPageAsPng, renderMergedPageCanvas } from './utils/pdfExporter';
 import { loadPdfDocumentFromFile } from './utils/pdfLoader';
+import { buildHighlighterCursor, buildPenCursor } from './utils/toolCursors';
 
 interface PendingScrollRestore {
   fracX: number;
@@ -103,6 +104,13 @@ export default function App() {
       void doc?.loadingTask.destroy();
     };
   }, [session.pdfDoc]);
+
+  // Sync Pen & Stabilo custom SVG cursors with the active ink color
+  useEffect(() => {
+    const rootStyle = document.documentElement.style;
+    rootStyle.setProperty('--cursor-pen', buildPenCursor(color));
+    rootStyle.setProperty('--cursor-highlighter', buildHighlighterCursor(color));
+  }, [color]);
 
   const registerSheetElement = useCallback((pageNum: number, el: HTMLDivElement | null) => {
     if (el) {

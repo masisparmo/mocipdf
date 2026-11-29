@@ -481,6 +481,10 @@ export const PdfPageSheet = memo(function PdfPageSheet({
   let cursorClass = 'cursor-crosshair';
   if (tool === 'pointer') {
     cursorClass = isPanning ? 'cursor-grabbing' : 'cursor-grab';
+  } else if (tool === 'pen') {
+    cursorClass = 'cursor-tool-pen';
+  } else if (tool === 'highlighter') {
+    cursorClass = 'cursor-tool-highlighter';
   } else if (tool === 'text') {
     cursorClass = 'cursor-text';
   } else if (tool === 'eraser') {
