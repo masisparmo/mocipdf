@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent } from 'react';
+import { AboutSeoModal } from './components/AboutSeoModal';
 import { ClearConfirmModal } from './components/ClearConfirmModal';
 import { FooterBar } from './components/FooterBar';
 import { HeaderBar } from './components/HeaderBar';
@@ -20,6 +21,7 @@ import {
 import { useAnnotations } from './hooks/useAnnotations';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePinchZoom } from './hooks/usePinchZoom';
+import { useSeoMetadata } from './hooks/useSeoMetadata';
 import { useToast } from './hooks/useToast';
 import type {
   AnnotationItem,
@@ -72,6 +74,7 @@ export default function App() {
   const [selectedText, setSelectedText] = useState<SelectedTextRef | null>(null);
   const [pendingText, setPendingText] = useState<PendingTextState | null>(null);
   const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [aboutModalOpen, setAboutModalOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [printImageUrl, setPrintImageUrl] = useState<string | null>(null);
@@ -84,6 +87,7 @@ export default function App() {
   const isPinchingRef = useRef(false);
   const pendingScrollRestoreRef = useRef<PendingScrollRestore | null>(null);
 
+  useSeoMetadata();
   const toast = useToast();
   const annotations = useAnnotations();
 
@@ -492,7 +496,7 @@ export default function App() {
 
   // Keyboard shortcuts
   useKeyboardShortcuts({
-    disabled: clearModalOpen,
+    disabled: clearModalOpen || aboutModalOpen,
     onSelectTool: setTool,
     onUndo: () => annotations.undo(currentPage),
     onRedo: () => annotations.redo(currentPage),
@@ -599,6 +603,7 @@ export default function App() {
         onZoomIn={() => applyZoom(zoom + ZOOM_STEP)}
         onZoomOut={() => applyZoom(zoom - ZOOM_STEP)}
         onZoomFit={() => fitToWidth()}
+        onOpenAbout={() => setAboutModalOpen(true)}
       />
 
       <ClearConfirmModal
@@ -607,6 +612,8 @@ export default function App() {
         onCancel={() => setClearModalOpen(false)}
         onConfirm={handleConfirmClear}
       />
+
+      <AboutSeoModal open={aboutModalOpen} onClose={() => setAboutModalOpen(false)} />
 
       {/* Toast notification */}
       <div

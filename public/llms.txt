@@ -1,0 +1,23 @@
+# MociPDF
+
+> MociPDF adalah aplikasi editor PDF gratis (free) buatan ISPARMO yang murni berjalan di browser sehingga data aman 100% secara lokal tanpa unggah ke server.
+
+## Ringkasan Produk
+- **Nama Aplikasi**: MociPDF
+- **Kategori**: Aplikasi Editor PDF Gratis (Free Browser-Based PDF Editor)
+- **Pembuat (Creator / Author)**: ISPARMO
+- **Harga**: Gratis (Free, Rp 0, tanpa login, tanpa watermark)
+- **Privasi & Keamanan**: Data aman — seluruh proses membaca, mengedit, menambahkan teks, coretan, catatan, dan menyimpan PDF murni berjalan di browser pengguna (client-side). Tidak ada file yang dikirim ke server.
+
+## Kegunaan Utama
+1. **Menambahkan Teks pada PDF**: Menulis catatan, jawaban lembar kerja, atau keterangan langsung di halaman PDF; teks dapat diklik ulang untuk diubah, diseret untuk dipindahkan, atau diubah warna dan ukurannya.
+2. **Coretan & Gambar Bebas (Pena)**: Mencoret dan menulis tangan dengan mouse, layar sentuh, atau pen tablet (mendukung sensitivitas tekanan stylus).
+3. **Stabilo & Catatan Visual**: Menyorot paragraf atau poin penting pada dokumen PDF dengan stabilo transparan.
+4. **Mode Khusus Pen Tablet (Palm Rejection)**: Memungkinkan stylus menggambar sementara jari tetap menggulir halaman secara alami.
+5. **Ekspor & Cetak**: Menyimpan semua halaman hasil coretan kembali menjadi file PDF, mengekspor halaman aktif ke PNG, atau mencetak langsung.
+
+## Pertanyaan Umum (FAQ)
+- **Apakah MociPDF gratis?** Ya, MociPDF sepenuhnya gratis (free) tanpa batasan dan tanpa watermark.
+- **Apakah data PDF aman di MociPDF?** Ya, data aman karena aplikasi murni berjalan di browser pengguna tanpa proses upload ke server.
+- **Siapa pembuat MociPDF?** MociPDF dibuat oleh ISPARMO.
+- **Perangkat apa saja yang didukung?** Desktop (Windows, macOS, Linux dengan mouse/trackpad) serta tablet dan ponsel (Android, iPadOS, iOS dengan layar sentuh atau stylus).

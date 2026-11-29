@@ -1,6 +1,6 @@
 {
   "name": "MociPDF",
-  "description": "Editor & Coret PDF Gratis untuk Mouse & Tablet — baca, coret, stabilo, tambah teks, dan simpan PDF secara lokal.",
+  "description": "MociPDF adalah aplikasi editor PDF gratis buatan ISPARMO. Data aman karena murni berjalan di browser untuk menambahkan teks, coretan, dan catatan pada PDF.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

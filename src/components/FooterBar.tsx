@@ -9,6 +9,7 @@ interface FooterBarProps {
   onZoomIn: () => void;
   onZoomOut: () => void;
   onZoomFit: () => void;
+  onOpenAbout: () => void;
 }
 
 export function FooterBar({
@@ -19,6 +20,7 @@ export function FooterBar({
   onZoomIn,
   onZoomOut,
   onZoomFit,
+  onOpenAbout,
 }: FooterBarProps) {
   const [inputValue, setInputValue] = useState(String(currentPage));
 
@@ -81,15 +83,23 @@ export function FooterBar({
         </button>
       </div>
 
-      {/* Subtle shortcut & usage guide */}
-      <div className="hidden lg:flex items-center gap-2 text-xs text-slate-500">
-        <span>Gulir menerus dengan Mode Tangan</span>
+      {/* Subtle shortcut, privacy note & creator credit */}
+      <div className="hidden md:flex items-center gap-2 text-xs text-slate-500">
+        <span className="hidden xl:inline">Murni di browser · Data aman</span>
+        <span className="hidden xl:inline" aria-hidden="true">
+          ·
+        </span>
+        <span className="font-semibold text-teal-700 whitespace-nowrap">
+          MociPDF · Buatan ISPARMO
+        </span>
         <span aria-hidden="true">·</span>
-        <span>Cubit 2 jari untuk zoom</span>
-        <span aria-hidden="true">·</span>
-        <span>Pilih Pena untuk mencoret</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-semibold text-teal-700">MociPDF</span>
+        <button
+          type="button"
+          onClick={onOpenAbout}
+          className="text-slate-600 hover:text-teal-700 underline underline-offset-2 font-medium transition-colors whitespace-nowrap cursor-pointer"
+        >
+          Tentang &amp; FAQ
+        </button>
       </div>
 
       {/* Zoom controls */}
